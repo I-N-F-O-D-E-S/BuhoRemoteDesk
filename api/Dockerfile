@@ -2,8 +2,9 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Directorio persistente para SQLite en CapRover (montar volumen en /data)
+# Directorio físico persistente para SQLite en CapRover
 RUN mkdir -p /data
+VOLUME ["/data"]
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

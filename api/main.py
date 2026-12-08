@@ -8,8 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-# SQLite persistente por defecto en /data/buhoremote.db (ideal para volumen persistente en CapRover).
-# Si en el futuro quieres usar MySQL, solo define DATABASE_URL="mysql+pymysql://user:pass@host:3306/db"
+# SQLite persistente en /data/buhoremote.db (montar /data como Persistent Directory en CapRover).
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:////data/buhoremote.db")
 API_KEY = os.getenv("API_KEY", "").strip()
 

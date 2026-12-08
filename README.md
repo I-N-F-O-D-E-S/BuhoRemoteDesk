@@ -38,7 +38,7 @@ BuhoRemoteDesk/
             ├── PinPromptDialog.cs        # Diálogo de verificación de PIN de seguridad
             └── RemoteViewerForm.cs       # Ventana de control remoto en tiempo real
 
-api/                                      # API Python (FastAPI + SQLAlchemy + SQLite/MySQL)
+api/                                      # API Python (FastAPI + SQLAlchemy + SQLite)
 ├── main.py                               # Endpoints de Directorio por ID y Telemetría
 ├── requirements.txt
 ├── Dockerfile
@@ -109,12 +109,12 @@ dotnet run --project src/BuhoRemoteDesk.App/BuhoRemoteDesk.App.csproj
 
 La carpeta `api/` incluye una API en **FastAPI + SQLAlchemy ORM** lista para desplegar en **CapRover**:
 
-1. **Almacenamiento persistente (SQLite por defecto):**
-   - Usa `sqlite:////data/buhoremote.db`.
-   - En CapRover, entra a **App Configs → Persistent Directories** y agrega el volumen:
+1. **Almacenamiento persistente (SQLite):**
+   - La base de datos se guarda en `/data/buhoremote.db` (definido en el `Dockerfile`).
+   - En CapRover, entra a **App Configs → Persistent Directories** y agrega:
      - **Path in App:** `/data`
-   - Si deseas usar **MySQL**, solo agrega la variable de entorno:
-     - `DATABASE_URL=mysql+pymysql://usuario:password@host:3306/basededatos`
+     - **Label:** `buho-data`
+   - Luego haz clic en **Save & Update** para que los datos sobrevivan a futuros despliegues.
 2. **Seguridad opcional:**
    - Define `API_KEY=tu-clave-secreta` en las variables de entorno de CapRover para exigir el header `X-Api-Key`.
 3. **Endpoints principales:**
