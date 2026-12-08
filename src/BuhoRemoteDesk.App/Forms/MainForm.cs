@@ -60,8 +60,13 @@ public sealed class MainForm : Form
     private Panel _contentHost = null!;
     private Panel _pnlZoneRemote = null!;
     private Panel _pnlZoneSystemRest = null!;
+    private Panel _pnlZoneChat = null!;
     private Panel _pnlZoneSettings = null!;
     private Panel _pnlZoneLogs = null!;
+
+    // Zona Chat (Anfitrión)
+    private ListBox _lstHostChat = null!;
+    private TextBox _txtHostChatInput = null!;
 
     // Tray
     private NotifyIcon _trayIcon = null!;
@@ -196,47 +201,64 @@ public sealed class MainForm : Form
             e.Graphics.DrawLine(pen, sidebar.Width - 1, 0, sidebar.Width - 1, sidebar.Height);
         };
 
-        // Marca en Sidebar
+        // Marca en Sidebar (carga logo-infodes si existe en raíz o salida)
         var brandPanel = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 76,
+            Height = 82,
             BackColor = BgSurface,
             Padding = new Padding(18, 16, 16, 12)
         };
-        var brandBadge = new Panel
+
+        var logoImage = TryLoadInfodesLogo();
+        if (logoImage is not null)
         {
-            Location = new Point(18, 18),
-            Size = new Size(34, 34),
-            BackColor = OrangePrimary
-        };
-        var lblBadgeText = new Label
+            var picLogo = new PictureBox
+            {
+                Image = logoImage,
+                Location = new Point(16, 16),
+                Size = new Size(42, 42),
+                SizeMode = PictureBoxSizeMode.Zoom
+            };
+            brandPanel.Controls.Add(picLogo);
+        }
+        else
         {
-            Text = "BR",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 11f, FontStyle.Bold)
-        };
-        brandBadge.Controls.Add(lblBadgeText);
+            var brandBadge = new Panel
+            {
+                Location = new Point(18, 18),
+                Size = new Size(34, 34),
+                BackColor = OrangePrimary
+            };
+            var lblBadgeText = new Label
+            {
+                Text = "BR",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold)
+            };
+            brandBadge.Controls.Add(lblBadgeText);
+            brandPanel.Controls.Add(brandBadge);
+        }
 
         var lblBrandTitle = new Label
         {
             Text = "BuhoRemoteDesk",
-            Location = new Point(62, 16),
+            Location = new Point(66, 16),
             AutoSize = true,
             Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
             ForeColor = TextPrimary
         };
         var lblBrandSub = new Label
         {
-            Text = "Soporte & Telemetría",
-            Location = new Point(62, 37),
+            Text = "INFODES · Soporte",
+            Location = new Point(66, 37),
             AutoSize = true,
             Font = new Font("Segoe UI", 8.5f),
             ForeColor = TextSecondary
         };
-        brandPanel.Controls.AddRange([brandBadge, lblBrandTitle, lblBrandSub]);
+        brandPanel.Controls.AddRange([lblBrandTitle, lblBrandSub]);
 
         // Navegación por zonas
         var navContainer = new Panel
@@ -249,12 +271,14 @@ public sealed class MainForm : Form
             "Historial de conexiones, seguridad y envíos REST");
         var btnNavSettings = CreateNavButton("Configuración", "settings",
             "Identidad visible, PIN permanente, bloqueo e inicio con Windows");
+        var btnNavChat = CreateNavButton("Chat en Vivo", "chat",
+            "Conversación en tiempo real con el técnico conectado");
         var btnNavRest = CreateNavButton("Equipo y REST", "rest",
             "Inventario completo de hardware/red y envío a servicio REST");
         var btnNavRemote = CreateNavButton("Control Remoto", "remote",
             "Comparte el acceso a este equipo o conéctate a otra PC");
 
-        navContainer.Controls.AddRange([btnNavLogs, btnNavSettings, btnNavRest, btnNavRemote]);
+        navContainer.Controls.AddRange([btnNavLogs, btnNavSettings, btnNavChat, btnNavRest, btnNavRemote]);
 
         // Pie de Sidebar
         var sidebarFooter = new Panel
@@ -344,10 +368,11 @@ public sealed class MainForm : Form
 
         _pnlZoneRemote = BuildZoneRemote();
         _pnlZoneSystemRest = BuildZoneSystemRest();
+        _pnlZoneChat = BuildZoneChat();
         _pnlZoneSettings = BuildZoneSettings();
         _pnlZoneLogs = BuildZoneLogs();
 
-        _contentHost.Controls.AddRange([_pnlZoneRemote, _pnlZoneSystemRest, _pnlZoneSettings, _pnlZoneLogs]);
+        _contentHost.Controls.AddRange([_pnlZoneRemote, _pnlZoneSystemRest, _pnlZoneChat, _pnlZoneSettings, _pnlZoneLogs]);
 
         var rightMain = new Panel { Dock = DockStyle.Fill };
         rightMain.Controls.Add(_contentHost);
@@ -394,6 +419,7 @@ public sealed class MainForm : Form
 
         _pnlZoneRemote.Visible = zoneKey == "remote";
         _pnlZoneSystemRest.Visible = zoneKey == "rest";
+        _pnlZoneChat.Visible = zoneKey == "chat";
         _pnlZoneSettings.Visible = zoneKey == "settings";
         _pnlZoneLogs.Visible = zoneKey == "logs";
 
@@ -861,6 +887,112 @@ public sealed class MainForm : Form
         return card;
     }
 
+    private Panel BuildZoneChat()
+    {
+        var card = CreateCard("Chat en Vivo de la Sesión", "Comunícate en tiempo real con el técnico conectado (persistido en API)");
+        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 68, 20, 20) };
+
+        _lstHostChat = new ListBox
+        {
+            Location = new Point(20, 74),
+            Size = new Size(800, 410),
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+            BackColor = BgSoft,
+            ForeColor = TextPrimary,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9.5f)
+        };
+
+        _txtHostChatInput = new TextBox
+        {
+            Location = new Point(20, 496),
+            Size = new Size(680, 34),
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 10f)
+        };
+        _txtHostChatInput.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await SendHostChatAsync();
+            }
+        };
+
+        var btnSendHostChat = CreatePrimaryButton("Enviar Mensaje", new Point(712, 494), new Size(108, 34));
+        btnSendHostChat.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        btnSendHostChat.Click += async (_, _) => await SendHostChatAsync();
+
+        body.Controls.AddRange([_lstHostChat, _txtHostChatInput, btnSendHostChat]);
+        card.Controls.Add(body);
+        return card;
+    }
+
+    private async Task SendHostChatAsync()
+    {
+        string text = _txtHostChatInput.Text.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+
+        _txtHostChatInput.Clear();
+        _lstHostChat.Items.Add($"[{DateTime.Now:HH:mm}] Yo ({_settings.DisplayName}): {text}");
+        _lstHostChat.TopIndex = Math.Max(0, _lstHostChat.Items.Count - 1);
+
+        await _hostServer.SendChatMessageAsync(_settings.DisplayName, text);
+
+        if (!string.IsNullOrWhiteSpace(_settings.DirectoryBaseUrl))
+        {
+            try
+            {
+                await _peerDirectoryService.PersistChatMessageAsync(
+                    _settings.DirectoryBaseUrl,
+                    _settings.DirectoryApiKey,
+                    new ChatMessageDto
+                    {
+                        SessionId = _settings.SessionId,
+                        SenderName = _settings.DisplayName,
+                        Message = text,
+                        SentAtUtc = DateTimeOffset.UtcNow
+                    });
+            }
+            catch
+            {
+                // Ignorar si la API está temporalmente fuera de línea
+            }
+        }
+    }
+
+    private static Image? TryLoadInfodesLogo()
+    {
+        string[] extensions = [".png", ".jpg", ".jpeg", ".bmp", ".ico"];
+        string[] searchDirs =
+        [
+            AppContext.BaseDirectory,
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..")),
+            Directory.GetCurrentDirectory()
+        ];
+
+        foreach (string dir in searchDirs)
+        {
+            foreach (string ext in extensions)
+            {
+                string candidate = Path.Combine(dir, $"logo-infodes{ext}");
+                if (File.Exists(candidate))
+                {
+                    try
+                    {
+                        return Image.FromFile(candidate);
+                    }
+                    catch
+                    {
+                        // Intentar siguiente formato
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private void InitializeTray()
     {
         var trayMenu = new ContextMenuStrip();
@@ -887,8 +1019,53 @@ public sealed class MainForm : Form
     private void WireHostEvents()
     {
         _hostServer.StatusChanged += (_, msg) => AppendLog("Servidor", msg);
-        _hostServer.ClientConnected += (_, client) => AppendLog("Conexión", $"Visor conectado: {client}");
-        _hostServer.ClientDisconnected += (_, client) => AppendLog("Conexión", $"Visor desconectado: {client}");
+
+        _hostServer.ClientConnected += (_, client) =>
+        {
+            AppendLog("Conexión", $"Visor conectado: {client}");
+            _ = SendSessionWebhookAsync("connected", client);
+        };
+
+        _hostServer.ClientDisconnected += (_, client) =>
+        {
+            AppendLog("Conexión", $"Visor desconectado: {client}");
+            _ = SendSessionWebhookAsync("disconnected", client);
+        };
+
+        _hostServer.ChatMessageReceived += (_, chat) =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                _lstHostChat.Items.Add($"[{chat.SentAtUtc.ToLocalTime():HH:mm}] {chat.SenderName}: {chat.Message}");
+                _lstHostChat.TopIndex = Math.Max(0, _lstHostChat.Items.Count - 1);
+            });
+        };
+    }
+
+    private async Task SendSessionWebhookAsync(string eventType, string remoteClient)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.DirectoryBaseUrl)) return;
+        try
+        {
+            await _peerDirectoryService.SendSessionEventWebhookAsync(
+                _settings.DirectoryBaseUrl,
+                _settings.DirectoryApiKey,
+                new SessionEventWebhookDto
+                {
+                    SessionId = _settings.SessionId,
+                    HostDisplayName = _settings.DisplayName,
+                    ViewerDisplayName = remoteClient,
+                    EventType = eventType,
+                    RemoteEndPoint = remoteClient,
+                    OccurredAtUtc = DateTimeOffset.UtcNow
+                });
+        }
+        catch
+        {
+            // No bloquear la sesión si el webhook externo falla
+        }
     }
 
     private void ApplySettingsToUi()
@@ -1201,7 +1378,12 @@ public sealed class MainForm : Form
                 viewerClient,
                 string.IsNullOrWhiteSpace(response.HostMachineName) ? targetIp : response.HostMachineName,
                 response.ScreenWidth,
-                response.ScreenHeight);
+                response.ScreenHeight,
+                _txtRemoteSessionId.Text.Trim(),
+                _settings.DisplayName,
+                _peerDirectoryService,
+                _settings.DirectoryBaseUrl,
+                _settings.DirectoryApiKey);
             viewerForm.Show(this);
         }
         catch (Exception ex)

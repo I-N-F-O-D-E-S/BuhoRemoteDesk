@@ -1,3 +1,5 @@
+using BuhoRemoteDesk.Core.Configuration;
+
 namespace BuhoRemoteDesk.Core.Models;
 
 /// <summary>
@@ -5,9 +7,9 @@ namespace BuhoRemoteDesk.Core.Models;
 /// </summary>
 public sealed class RestTelemetryConfig
 {
-    public string EndpointUrl { get; set; } = "https://httpbin.org/post";
+    public string EndpointUrl { get; set; } = ApiEnvironmentDefaults.GetTelemetryUrl();
     public string ApiKeyHeaderName { get; set; } = "X-Api-Key";
-    public string ApiKey { get; set; } = string.Empty;
+    public string ApiKey { get; set; } = ApiEnvironmentDefaults.ApiKey;
     public string BearerToken { get; set; } = string.Empty;
     public int TimeoutSeconds { get; set; } = 15;
     public int AutoSendIntervalSeconds { get; set; } = 0;

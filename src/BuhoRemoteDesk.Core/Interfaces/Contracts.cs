@@ -54,8 +54,10 @@ public interface IRemoteHostServer : IAsyncDisposable
     event EventHandler<string>? StatusChanged;
     event EventHandler<string>? ClientConnected;
     event EventHandler<string>? ClientDisconnected;
+    event EventHandler<ChatMessageDto>? ChatMessageReceived;
 
     Task StartAsync(int port, string sessionId, string pin, CancellationToken cancellationToken = default);
+    Task SendChatMessageAsync(string senderName, string message, CancellationToken cancellationToken = default);
     Task StopAsync();
 }
 
@@ -67,6 +69,7 @@ public interface IRemoteViewerClient : IAsyncDisposable
     bool IsConnected { get; }
 
     event EventHandler<RemoteFrame>? FrameReceived;
+    event EventHandler<ChatMessageDto>? ChatMessageReceived;
     event EventHandler<string>? Disconnected;
 
     Task<RemoteHandshakeResponse> ConnectAsync(
@@ -76,6 +79,7 @@ public interface IRemoteViewerClient : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     Task SendInputAsync(RemoteInputEvent inputEvent, CancellationToken cancellationToken = default);
+    Task SendChatMessageAsync(string sessionId, string senderName, string message, CancellationToken cancellationToken = default);
     Task DisconnectAsync();
 }
 
@@ -119,5 +123,17 @@ public interface IPeerDirectoryService
         string baseUrl,
         string apiKey,
         string sessionId,
+        CancellationToken cancellationToken = default);
+
+    Task SendSessionEventWebhookAsync(
+        string baseUrl,
+        string apiKey,
+        SessionEventWebhookDto webhookEvent,
+        CancellationToken cancellationToken = default);
+
+    Task PersistChatMessageAsync(
+        string baseUrl,
+        string apiKey,
+        ChatMessageDto chatMessage,
         CancellationToken cancellationToken = default);
 }

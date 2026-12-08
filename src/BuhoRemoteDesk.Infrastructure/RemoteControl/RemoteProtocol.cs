@@ -10,7 +10,8 @@ internal enum PacketType : byte
     HandshakeRequest = 1,
     HandshakeResponse = 2,
     ScreenFrame = 3,
-    InputEvent = 4
+    InputEvent = 4,
+    ChatMessage = 5
 }
 
 /// <summary>

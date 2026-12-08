@@ -59,3 +59,21 @@ public sealed class RemoteHandshakeResponse
     public int ScreenWidth { get; set; }
     public int ScreenHeight { get; set; }
 }
+
+public sealed class ChatMessageDto
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string SenderName { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public DateTimeOffset SentAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class SessionEventWebhookDto
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string HostDisplayName { get; set; } = string.Empty;
+    public string ViewerDisplayName { get; set; } = string.Empty;
+    public string EventType { get; set; } = string.Empty; // "connected" | "disconnected"
+    public string RemoteEndPoint { get; set; } = string.Empty;
+    public DateTimeOffset OccurredAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}

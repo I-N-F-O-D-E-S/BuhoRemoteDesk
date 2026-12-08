@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using BuhoRemoteDesk.Core.Interfaces;
@@ -6,7 +7,8 @@ using BuhoRemoteDesk.Core.Models;
 namespace BuhoRemoteDesk.Infrastructure.RemoteControl;
 
 /// <summary>
-/// Servidor TCP de control remoto: autentica visores por ID/PIN, transmite frames de pantalla y ejecuta eventos de entrada.
+/// Servidor TCP de control remoto: autentica visores por ID/PIN, transmite frames de baja latencia,
+/// ejecuta eventos de entrada y soporta chat en tiempo real.
 /// </summary>
 public sealed class TcpRemoteHostServer : IRemoteHostServer
 {
@@ -17,17 +19,21 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
     private CancellationTokenSource? _cts;
     private Task? _acceptLoopTask;
 
+    private NetworkStream? _activeClientStream;
+    private SemaphoreSlim? _activeWriteLock;
+
     public bool IsRunning { get; private set; }
     public int Port { get; private set; }
     public string SessionId { get; private set; } = string.Empty;
     public string DisplayName { get; set; } = Environment.MachineName;
     public string Pin { get; set; } = string.Empty;
-    public int JpegQuality { get; set; } = 60;
-    public int TargetFps { get; set; } = 18;
+    public int JpegQuality { get; set; } = 55;
+    public int TargetFps { get; set; } = 24;
 
     public event EventHandler<string>? StatusChanged;
     public event EventHandler<string>? ClientConnected;
     public event EventHandler<string>? ClientDisconnected;
+    public event EventHandler<ChatMessageDto>? ChatMessageReceived;
 
     public TcpRemoteHostServer(IScreenCaptureService screenCapture, IInputInjectorService inputInjector)
     {
@@ -54,6 +60,42 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
         StatusChanged?.Invoke(this, $"Escuchando en puerto {port} (ID: {sessionId})");
         _acceptLoopTask = Task.Run(() => AcceptLoopAsync(_cts.Token), _cts.Token);
         return Task.CompletedTask;
+    }
+
+    public async Task SendChatMessageAsync(string senderName, string message, CancellationToken cancellationToken = default)
+    {
+        var stream = _activeClientStream;
+        var writeLock = _activeWriteLock;
+        if (stream is null || writeLock is null)
+        {
+            return;
+        }
+
+        var dto = new ChatMessageDto
+        {
+            SessionId = SessionId,
+            SenderName = senderName,
+            Message = message,
+            SentAtUtc = DateTimeOffset.UtcNow
+        };
+
+        byte[] payload = RemoteProtocol.SerializeJson(dto);
+        await writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_activeClientStream is not null)
+            {
+                await RemoteProtocol.WritePacketAsync(_activeClientStream, PacketType.ChatMessage, payload, cancellationToken);
+            }
+        }
+        catch
+        {
+            // Ignorar si el cliente se desconectó durante el envío
+        }
+        finally
+        {
+            writeLock.Release();
+        }
     }
 
     public async Task StopAsync()
@@ -116,6 +158,8 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
             try
             {
                 client.NoDelay = true;
+                client.SendBufferSize = 262144;
+                client.ReceiveBufferSize = 262144;
 
                 var firstPacket = await RemoteProtocol.ReadPacketAsync(stream, sessionCts.Token);
                 if (firstPacket is null || firstPacket.Value.Type != PacketType.HandshakeRequest)
@@ -170,11 +214,14 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
                     ? remoteEndPoint
                     : $"{req.ViewerMachineName} ({remoteEndPoint})";
 
+                using var writeLock = new SemaphoreSlim(1, 1);
+                _activeClientStream = stream;
+                _activeWriteLock = writeLock;
+
                 ClientConnected?.Invoke(this, viewerName);
 
-                using var writeLock = new SemaphoreSlim(1, 1);
                 var sendFramesTask = StreamFramesLoopAsync(stream, writeLock, sessionCts.Token);
-                var receiveInputTask = ReceiveInputLoopAsync(stream, sessionCts.Token);
+                var receiveInputTask = ReceiveClientPacketsLoopAsync(stream, sessionCts.Token);
 
                 await Task.WhenAny(sendFramesTask, receiveInputTask);
                 sessionCts.Cancel();
@@ -189,6 +236,8 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
             }
             finally
             {
+                _activeClientStream = null;
+                _activeWriteLock = null;
                 ClientDisconnected?.Invoke(this, remoteEndPoint);
             }
         }
@@ -196,9 +245,11 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
 
     private async Task StreamFramesLoopAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
     {
+        var sw = new Stopwatch();
         while (!ct.IsCancellationRequested)
         {
-            int delayMs = Math.Clamp(1000 / Math.Clamp(TargetFps, 1, 30), 33, 1000);
+            sw.Restart();
+            int targetIntervalMs = Math.Clamp(1000 / Math.Clamp(TargetFps, 1, 30), 33, 1000);
             try
             {
                 var frame = _screenCapture.CapturePrimaryScreen(JpegQuality);
@@ -223,11 +274,15 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
                 break;
             }
 
-            await Task.Delay(delayMs, ct);
+            int remainingMs = targetIntervalMs - (int)sw.ElapsedMilliseconds;
+            if (remainingMs > 1)
+            {
+                await Task.Delay(remainingMs, ct);
+            }
         }
     }
 
-    private async Task ReceiveInputLoopAsync(NetworkStream stream, CancellationToken ct)
+    private async Task ReceiveClientPacketsLoopAsync(NetworkStream stream, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -237,10 +292,20 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
                 break;
             }
 
-            if (packet.Value.Type == PacketType.InputEvent)
+            switch (packet.Value.Type)
             {
-                var ev = RemoteProtocol.DeserializeInput(packet.Value.Payload);
-                _inputInjector.InjectInput(ev);
+                case PacketType.InputEvent:
+                    var ev = RemoteProtocol.DeserializeInput(packet.Value.Payload);
+                    _inputInjector.InjectInput(ev);
+                    break;
+
+                case PacketType.ChatMessage:
+                    var chat = RemoteProtocol.DeserializeJson<ChatMessageDto>(packet.Value.Payload);
+                    if (chat is not null)
+                    {
+                        ChatMessageReceived?.Invoke(this, chat);
+                    }
+                    break;
             }
         }
     }

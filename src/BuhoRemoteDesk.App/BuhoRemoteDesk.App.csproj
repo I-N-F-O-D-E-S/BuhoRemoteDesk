@@ -1,10 +1,5 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <ItemGroup>
-    <ProjectReference Include="..\BuhoRemoteDesk.Core\BuhoRemoteDesk.Core.csproj" />
-    <ProjectReference Include="..\BuhoRemoteDesk.Infrastructure\BuhoRemoteDesk.Infrastructure.csproj" />
-  </ItemGroup>
-
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -12,5 +7,14 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BuhoRemoteDesk.Core\BuhoRemoteDesk.Core.csproj" />
+    <ProjectReference Include="..\BuhoRemoteDesk.Infrastructure\BuhoRemoteDesk.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\logo-infodes.*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" Condition="Exists('..\..\logo-infodes.png') Or Exists('..\..\logo-infodes.jpg') Or Exists('..\..\logo-infodes.jpeg') Or Exists('..\..\logo-infodes.ico')" />
+  </ItemGroup>
 
 </Project>

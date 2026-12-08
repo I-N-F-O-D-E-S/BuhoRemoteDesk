@@ -1,3 +1,5 @@
+using BuhoRemoteDesk.Core.Configuration;
+
 namespace BuhoRemoteDesk.Core.Models;
 
 /// <summary>
@@ -11,16 +13,16 @@ public sealed class AppSettings
     public bool UsePermanentPin { get; set; } = true;
 
     public int HostPort { get; set; } = 7070;
-    public int JpegQuality { get; set; } = 65;
-    public int TargetFps { get; set; } = 18;
+    public int JpegQuality { get; set; } = 55;
+    public int TargetFps { get; set; } = 24;
 
     public bool AutoStartHostOnLaunch { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool ProtectWithPin { get; set; } = false;
 
-    public string DirectoryBaseUrl { get; set; } = "http://localhost:8000";
-    public string DirectoryApiKey { get; set; } = string.Empty;
+    public string DirectoryBaseUrl { get; set; } = ApiEnvironmentDefaults.BaseUrl;
+    public string DirectoryApiKey { get; set; } = ApiEnvironmentDefaults.ApiKey;
 
     public RestTelemetryConfig RestConfig { get; set; } = new();
 }

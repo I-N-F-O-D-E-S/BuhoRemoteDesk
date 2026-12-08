@@ -5,7 +5,8 @@ using BuhoRemoteDesk.Core.Models;
 namespace BuhoRemoteDesk.Infrastructure.RemoteControl;
 
 /// <summary>
-/// Cliente TCP visor: se conecta al anfitrión remoto, recibe frames de pantalla y envía eventos de mouse/teclado.
+/// Cliente TCP visor: se conecta al anfitrión remoto, recibe frames de pantalla,
+/// envía eventos de mouse/teclado y soporta chat en tiempo real.
 /// </summary>
 public sealed class TcpRemoteViewerClient : IRemoteViewerClient
 {
@@ -18,6 +19,7 @@ public sealed class TcpRemoteViewerClient : IRemoteViewerClient
     public bool IsConnected { get; private set; }
 
     public event EventHandler<RemoteFrame>? FrameReceived;
+    public event EventHandler<ChatMessageDto>? ChatMessageReceived;
     public event EventHandler<string>? Disconnected;
 
     public async Task<RemoteHandshakeResponse> ConnectAsync(
@@ -28,7 +30,12 @@ public sealed class TcpRemoteViewerClient : IRemoteViewerClient
     {
         await DisconnectAsync();
 
-        _client = new TcpClient { NoDelay = true };
+        _client = new TcpClient
+        {
+            NoDelay = true,
+            SendBufferSize = 262144,
+            ReceiveBufferSize = 262144
+        };
         await _client.ConnectAsync(hostAddress.Trim(), port, cancellationToken);
         _stream = _client.GetStream();
 
@@ -90,6 +97,44 @@ public sealed class TcpRemoteViewerClient : IRemoteViewerClient
         }
     }
 
+    public async Task SendChatMessageAsync(
+        string sessionId,
+        string senderName,
+        string message,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsConnected || _stream is null)
+        {
+            return;
+        }
+
+        var dto = new ChatMessageDto
+        {
+            SessionId = sessionId,
+            SenderName = senderName,
+            Message = message,
+            SentAtUtc = DateTimeOffset.UtcNow
+        };
+
+        byte[] payload = RemoteProtocol.SerializeJson(dto);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_stream is not null && IsConnected)
+            {
+                await RemoteProtocol.WritePacketAsync(_stream, PacketType.ChatMessage, payload, cancellationToken);
+            }
+        }
+        catch
+        {
+            await DisconnectAsync();
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task DisconnectAsync()
     {
         bool wasConnected = IsConnected;
@@ -127,10 +172,20 @@ public sealed class TcpRemoteViewerClient : IRemoteViewerClient
                     break;
                 }
 
-                if (packet.Value.Type == PacketType.ScreenFrame)
+                switch (packet.Value.Type)
                 {
-                    var frame = RemoteProtocol.DeserializeFrame(packet.Value.Payload);
-                    FrameReceived?.Invoke(this, frame);
+                    case PacketType.ScreenFrame:
+                        var frame = RemoteProtocol.DeserializeFrame(packet.Value.Payload);
+                        FrameReceived?.Invoke(this, frame);
+                        break;
+
+                    case PacketType.ChatMessage:
+                        var chat = RemoteProtocol.DeserializeJson<ChatMessageDto>(packet.Value.Payload);
+                        if (chat is not null)
+                        {
+                            ChatMessageReceived?.Invoke(this, chat);
+                        }
+                        break;
                 }
             }
         }

@@ -3,6 +3,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using BuhoRemoteDesk.Core.Configuration;
 using BuhoRemoteDesk.Core.Interfaces;
 using BuhoRemoteDesk.Core.Models;
 
@@ -67,7 +68,7 @@ public sealed class RestPeerDirectoryService : IPeerDirectoryService
             return null;
         }
 
-        string url = $"{baseUrl.TrimEnd('/')}/api/peers/register";
+        string url = $"{baseUrl.TrimEnd('/')}{ApiEnvironmentDefaults.PeersRegisterEndpoint}";
         using var msg = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(JsonSerializer.Serialize(request, JsonOptions), Encoding.UTF8, "application/json")
@@ -100,7 +101,8 @@ public sealed class RestPeerDirectoryService : IPeerDirectoryService
         }
 
         string cleanId = Uri.EscapeDataString(sessionId.Replace(" ", string.Empty).Trim());
-        string url = $"{baseUrl.TrimEnd('/')}/api/peers/{cleanId}";
+        string path = string.Format(ApiEnvironmentDefaults.PeersResolveEndpointFormat, cleanId);
+        string url = $"{baseUrl.TrimEnd('/')}{path}";
         using var msg = new HttpRequestMessage(HttpMethod.Get, url);
 
         if (!string.IsNullOrWhiteSpace(apiKey))
@@ -116,5 +118,49 @@ public sealed class RestPeerDirectoryService : IPeerDirectoryService
 
         string body = await response.Content.ReadAsStringAsync(cancellationToken);
         return JsonSerializer.Deserialize<PeerDirectoryEntry>(body, JsonOptions);
+    }
+
+    public async Task SendSessionEventWebhookAsync(
+        string baseUrl,
+        string apiKey,
+        SessionEventWebhookDto webhookEvent,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl)) return;
+
+        string url = $"{baseUrl.TrimEnd('/')}{ApiEnvironmentDefaults.SessionEventsWebhookEndpoint}";
+        using var msg = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(webhookEvent, JsonOptions), Encoding.UTF8, "application/json")
+        };
+
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            msg.Headers.TryAddWithoutValidation("X-Api-Key", apiKey.Trim());
+        }
+
+        using var _ = await _httpClient.SendAsync(msg, cancellationToken);
+    }
+
+    public async Task PersistChatMessageAsync(
+        string baseUrl,
+        string apiKey,
+        ChatMessageDto chatMessage,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl)) return;
+
+        string url = $"{baseUrl.TrimEnd('/')}{ApiEnvironmentDefaults.ChatEndpoint}";
+        using var msg = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(chatMessage, JsonOptions), Encoding.UTF8, "application/json")
+        };
+
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            msg.Headers.TryAddWithoutValidation("X-Api-Key", apiKey.Trim());
+        }
+
+        using var _ = await _httpClient.SendAsync(msg, cancellationToken);
     }
 }
