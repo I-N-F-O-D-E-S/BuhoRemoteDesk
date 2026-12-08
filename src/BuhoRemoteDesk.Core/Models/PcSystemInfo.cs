@@ -7,6 +7,7 @@ public sealed class PcSystemInfo
 {
     public DateTimeOffset CollectedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public string SessionId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
     public string MachineName { get; set; } = string.Empty;
     public string DomainOrWorkgroup { get; set; } = string.Empty;
     public string CurrentUser { get; set; } = string.Empty;

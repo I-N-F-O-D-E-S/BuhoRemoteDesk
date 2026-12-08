@@ -42,17 +42,29 @@ BuhoRemoteDesk/
 
 ## Funcionalidades Principales
 
-### 1. Control Remoto de PC (estilo AnyDesk)
+### 1. Interfaz Organizada por Zonas (Blanco & Naranja)
+La aplicación cuenta con navegación lateral dividida en 4 zonas:
+1. **Control Remoto:** Acceso entrante (nombre visible, ID de sesión, PIN con opción de mostrar/ocultar, copiar y regenerar) y conexión saliente hacia otra PC.
+2. **Equipo y REST:** Resumen del hardware/SO del equipo, configuración de endpoint REST y vista previa JSON.
+3. **Configuración:** Identidad visible del equipo, PIN permanente, bloqueo anti-manipulación, bandeja del sistema, inicio automático con Windows e instalación local.
+4. **Registro de Actividad:** Auditoría en tiempo real de conexiones, seguridad y envíos REST.
+
+### 2. Control Remoto de PC (estilo AnyDesk)
 - **Modo Anfitrión (Host):**
-  - Genera un **ID de Sesión** de 9 dígitos y un **PIN** de acceso temporal (regenerable).
+  - ID de Sesión persistente de 9 dígitos y **PIN permanente** (o regenerable).
   - Escucha conexiones TCP en el puerto configurado (por defecto `7070`).
   - Transmite la pantalla en frames JPEG con calidad y FPS configurables.
-  - Recibe e inyecta eventos reales de **mouse** (movimiento absoluto, clics izquierdo/derecho/central, rueda) y **teclado** mediante `SendInput` (`user32.dll`).
+  - Recibe e inyecta eventos reales de **mouse** y **teclado** mediante `SendInput` (`user32.dll`).
 - **Modo Visor (Viewer):**
   - Conecta por IP/Hostname, puerto, ID de sesión (opcional) y PIN.
   - Muestra la pantalla remota en tiempo real con ajuste automático a la ventana, contador de FPS y control interactivo de mouse y teclado.
 
-### 2. Inventario Completo de la PC
+### 3. Seguridad, Bandeja del Sistema e Inicio con Windows
+- **Protección Anti-Manipulación con PIN:** Impide cerrar la aplicación, detener el servidor anfitrión o abrir Configuración sin ingresar el PIN configurado.
+- **System Tray:** Minimiza a la bandeja del sistema al cerrar (`--minimized` soportado al iniciar con Windows).
+- **Instalación e Inicio Automático:** Registra la aplicación en `HKCU\...\Run` y permite instalarla en `%LocalAppData%\Programs\BuhoRemoteDesk` con acceso directo en el Menú Inicio.
+
+### 4. Inventario Completo de la PC y Capa REST
 `WindowsSystemInfoCollector` obtiene mediante WMI y .NET:
 - **Equipo y Usuario:** nombre de máquina, dominio/grupo de trabajo, usuario actual, arquitectura 64-bit.
 - **Sistema Operativo:** nombre, versión, compilación, arquitectura, fecha de último arranque y tiempo activo (*uptime*).

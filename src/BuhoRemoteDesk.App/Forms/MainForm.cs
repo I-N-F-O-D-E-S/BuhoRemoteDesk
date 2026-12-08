@@ -1,17 +1,18 @@
 using System.Drawing;
-using System.Security.Cryptography;
 using System.Text.Json;
 using BuhoRemoteDesk.Core.Interfaces;
 using BuhoRemoteDesk.Core.Models;
+using BuhoRemoteDesk.Infrastructure.Configuration;
 using BuhoRemoteDesk.Infrastructure.RemoteControl;
 
 namespace BuhoRemoteDesk.App.Forms;
 
 /// <summary>
-/// Ventana principal de BuhoRemoteDesk:
-/// - Panel Anfitrión (compartir escritorio con ID y PIN).
-/// - Panel Visor (conectarse a otra PC y controlarla).
-/// - Panel Información de la PC y Capa de envío a Servicio REST.
+/// Ventana principal de BuhoRemoteDesk con diseño corporativo Blanco y Naranja organizado por zonas:
+/// 1. Control Remoto (Anfitrión + Visor)
+/// 2. Equipo y Telemetría REST
+/// 3. Configuración, Seguridad e Instalación
+/// 4. Registro de Actividad
 /// </summary>
 public sealed class MainForm : Form
 {
@@ -21,34 +22,69 @@ public sealed class MainForm : Form
         WriteIndented = true
     };
 
+    // Paleta Corporativa Blanco & Naranja
+    private static readonly Color BgPage = Color.FromArgb(248, 250, 252);       // #F8FAFC
+    private static readonly Color BgSurface = Color.White;                      // #FFFFFF
+    private static readonly Color BgSoft = Color.FromArgb(241, 245, 249);       // #F1F5F9
+    private static readonly Color BorderColor = Color.FromArgb(226, 232, 240);  // #E2E8F0
+    private static readonly Color TextPrimary = Color.FromArgb(15, 23, 42);     // #0F172A
+    private static readonly Color TextSecondary = Color.FromArgb(100, 116, 139);// #64748B
+    private static readonly Color OrangePrimary = Color.FromArgb(234, 88, 12);  // #EA580C
+    private static readonly Color OrangeSoft = Color.FromArgb(255, 247, 237);   // #FFF7ED
+    private static readonly Color GreenSuccess = Color.FromArgb(22, 163, 74);   // #16A34A
+    private static readonly Color RedDanger = Color.FromArgb(220, 38, 38);      // #DC2626
+
+    private readonly ISettingsService _settingsService;
+    private readonly IWindowsIntegrationService _windowsIntegration;
     private readonly ISystemInfoCollector _systemInfoCollector;
     private readonly IRestTelemetryService _restTelemetryService;
     private readonly IRemoteHostServer _hostServer;
+    private readonly bool _startMinimized;
 
-    private string _sessionId;
-    private string _pin;
+    private AppSettings _settings;
+    private string _activePin;
+    private bool _pinVisible;
+    private bool _allowExit;
     private PcSystemInfo? _lastCollectedInfo;
     private readonly System.Windows.Forms.Timer _autoSendTimer;
 
-    // Host controls
-    private Label _lblSessionId = null!;
-    private Label _lblPin = null!;
-    private TextBox _txtHostPort = null!;
-    private NumericUpDown _numQuality = null!;
-    private NumericUpDown _numFps = null!;
-    private Button _btnToggleHost = null!;
-    private Label _lblHostStatus = null!;
-    private ListBox _lstHostLog = null!;
+    // Navigation & Shell
+    private readonly List<Button> _navButtons = [];
+    private Label _lblZoneTitle = null!;
+    private Label _lblZoneSubtitle = null!;
+    private Label _lblTopStatusPill = null!;
+    private Label _lblSidebarDisplayName = null!;
+    private Label _lblSidebarStatus = null!;
+    private Panel _contentHost = null!;
+    private Panel _pnlZoneRemote = null!;
+    private Panel _pnlZoneSystemRest = null!;
+    private Panel _pnlZoneSettings = null!;
+    private Panel _pnlZoneLogs = null!;
 
-    // Viewer controls
+    // Tray
+    private NotifyIcon _trayIcon = null!;
+
+    // Zona 1: Control Remoto
+    private Label _lblRemoteDisplayName = null!;
+    private Label _lblSessionId = null!;
+    private Label _lblPinValue = null!;
+    private Button _btnTogglePinVisibility = null!;
+    private Button _btnRegenPin = null!;
+    private Button _btnToggleHost = null!;
+    private Label _lblHostStateDetail = null!;
+
     private TextBox _txtRemoteIp = null!;
     private TextBox _txtRemotePort = null!;
     private TextBox _txtRemoteSessionId = null!;
     private TextBox _txtRemotePin = null!;
     private Button _btnConnectRemote = null!;
 
-    // System Info & REST controls
-    private Label _lblSysSummary = null!;
+    // Zona 2: Equipo & REST
+    private Label _lblSysMachine = null!;
+    private Label _lblSysOs = null!;
+    private Label _lblSysCpu = null!;
+    private Label _lblSysRam = null!;
+    private Label _lblSysDiskNet = null!;
     private TextBox _txtRestUrl = null!;
     private TextBox _txtApiKeyHeader = null!;
     private TextBox _txtApiKeyValue = null!;
@@ -59,368 +95,959 @@ public sealed class MainForm : Form
     private Label _lblRestStatus = null!;
     private TextBox _txtJsonPreview = null!;
 
+    // Zona 3: Configuración
+    private TextBox _txtCfgDisplayName = null!;
+    private TextBox _txtCfgPin = null!;
+    private CheckBox _chkCfgUsePermanentPin = null!;
+    private CheckBox _chkCfgShowPin = null!;
+    private TextBox _txtCfgPort = null!;
+    private NumericUpDown _numCfgQuality = null!;
+    private NumericUpDown _numCfgFps = null!;
+    private CheckBox _chkCfgProtectPin = null!;
+    private CheckBox _chkCfgMinimizeTray = null!;
+    private CheckBox _chkCfgAutoStartHost = null!;
+    private CheckBox _chkCfgStartWithWindows = null!;
+    private Label _lblInstallState = null!;
+    private Button _btnInstallApp = null!;
+    private Button _btnUninstallApp = null!;
+
+    // Zona 4: Logs
+    private ListBox _lstActivityLog = null!;
+
     public MainForm(
+        ISettingsService settingsService,
+        IWindowsIntegrationService windowsIntegration,
         ISystemInfoCollector systemInfoCollector,
         IRestTelemetryService restTelemetryService,
-        IRemoteHostServer hostServer)
+        IRemoteHostServer hostServer,
+        bool startMinimized = false)
     {
+        _settingsService = settingsService;
+        _windowsIntegration = windowsIntegration;
         _systemInfoCollector = systemInfoCollector;
         _restTelemetryService = restTelemetryService;
         _hostServer = hostServer;
+        _startMinimized = startMinimized;
 
-        _sessionId = GenerateSessionId();
-        _pin = GeneratePin();
+        _settings = _settingsService.Load();
+        _settings.StartWithWindows = _windowsIntegration.IsStartupEnabled();
+        _activePin = _settings.UsePermanentPin && !string.IsNullOrWhiteSpace(_settings.PermanentPin)
+            ? _settings.PermanentPin
+            : JsonSettingsService.GeneratePin();
 
         _autoSendTimer = new System.Windows.Forms.Timer();
         _autoSendTimer.Tick += async (_, _) => await CollectAndSendRestAsync();
 
-        InitializeLayout();
+        InitializeShell();
+        InitializeTray();
         WireHostEvents();
+        ApplySettingsToUi();
+        SwitchZone("remote", "Control Remoto", "Comparte el acceso a este equipo o conéctate a otra PC");
 
-        Shown += async (_, _) => await CollectSystemInfoAsync();
-        FormClosing += async (_, _) =>
+        Load += async (_, _) =>
         {
-            _autoSendTimer.Stop();
-            await _hostServer.DisposeAsync();
+            await CollectSystemInfoAsync();
+            if (_settings.AutoStartHostOnLaunch)
+            {
+                await StartHostServerAsync();
+            }
+
+            if (_startMinimized)
+            {
+                HideToTray(showBalloon: false);
+            }
         };
+
+        FormClosing += MainForm_FormClosing;
     }
 
-    private void InitializeLayout()
+    private void InitializeShell()
     {
-        Text = "BuhoRemoteDesk — Control Remoto & Telemetría REST";
-        Size = new Size(1240, 820);
-        MinimumSize = new Size(1060, 720);
+        Text = "BuhoRemoteDesk";
+        Size = new Size(1160, 760);
+        MinimumSize = new Size(980, 660);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(17, 24, 39);
-        ForeColor = Color.FromArgb(243, 244, 246);
+        BackColor = BgPage;
+        ForeColor = TextPrimary;
         Font = new Font("Segoe UI", 9.5f);
 
-        // Header
-        var header = new Panel
+        // Sidebar izquierdo
+        var sidebar = new Panel
+        {
+            Dock = DockStyle.Left,
+            Width = 230,
+            BackColor = BgSurface,
+            Padding = new Padding(0)
+        };
+        sidebar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderColor, 1);
+            e.Graphics.DrawLine(pen, sidebar.Width - 1, 0, sidebar.Width - 1, sidebar.Height);
+        };
+
+        // Marca en Sidebar
+        var brandPanel = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 60,
-            BackColor = Color.FromArgb(15, 23, 42),
-            Padding = new Padding(20, 10, 20, 10)
+            Height = 76,
+            BackColor = BgSurface,
+            Padding = new Padding(18, 16, 16, 12)
         };
-        var lblTitle = new Label
+        var brandBadge = new Panel
+        {
+            Location = new Point(18, 18),
+            Size = new Size(34, 34),
+            BackColor = OrangePrimary
+        };
+        var lblBadgeText = new Label
+        {
+            Text = "BR",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold)
+        };
+        brandBadge.Controls.Add(lblBadgeText);
+
+        var lblBrandTitle = new Label
         {
             Text = "BuhoRemoteDesk",
-            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(56, 189, 248),
+            Location = new Point(62, 16),
             AutoSize = true,
-            Location = new Point(20, 10)
+            Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
+            ForeColor = TextPrimary
         };
-        var lblSubtitle = new Label
+        var lblBrandSub = new Label
         {
-            Text = "Control Remoto tipo AnyDesk + Inventario Completo de PC & Capa REST",
-            Font = new Font("Segoe UI", 9.5f),
-            ForeColor = Color.FromArgb(148, 163, 184),
+            Text = "Soporte & Telemetría",
+            Location = new Point(62, 37),
             AutoSize = true,
-            Location = new Point(225, 18)
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = TextSecondary
         };
-        header.Controls.Add(lblTitle);
-        header.Controls.Add(lblSubtitle);
+        brandPanel.Controls.AddRange([brandBadge, lblBrandTitle, lblBrandSub]);
 
-        // Main Split Layout
-        var mainGrid = new TableLayoutPanel
+        // Navegación por zonas
+        var navContainer = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(12, 10, 12, 10)
+        };
+
+        var btnNavLogs = CreateNavButton("Registro de Actividad", "logs",
+            "Historial de conexiones, seguridad y envíos REST");
+        var btnNavSettings = CreateNavButton("Configuración", "settings",
+            "Identidad visible, PIN permanente, bloqueo e inicio con Windows");
+        var btnNavRest = CreateNavButton("Equipo y REST", "rest",
+            "Inventario completo de hardware/red y envío a servicio REST");
+        var btnNavRemote = CreateNavButton("Control Remoto", "remote",
+            "Comparte el acceso a este equipo o conéctate a otra PC");
+
+        navContainer.Controls.AddRange([btnNavLogs, btnNavSettings, btnNavRest, btnNavRemote]);
+
+        // Pie de Sidebar
+        var sidebarFooter = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 72,
+            BackColor = BgSoft,
+            Padding = new Padding(16, 12, 16, 12)
+        };
+        sidebarFooter.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderColor, 1);
+            e.Graphics.DrawLine(pen, 0, 0, sidebarFooter.Width, 0);
+        };
+        _lblSidebarDisplayName = new Label
+        {
+            Text = _settings.DisplayName,
+            Location = new Point(16, 14),
+            Size = new Size(196, 20),
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            ForeColor = TextPrimary,
+            AutoEllipsis = true
+        };
+        _lblSidebarStatus = new Label
+        {
+            Text = "● Servidor detenido",
+            Location = new Point(16, 36),
+            Size = new Size(196, 20),
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = TextSecondary
+        };
+        sidebarFooter.Controls.AddRange([_lblSidebarDisplayName, _lblSidebarStatus]);
+
+        sidebar.Controls.Add(navContainer);
+        sidebar.Controls.Add(sidebarFooter);
+        sidebar.Controls.Add(brandPanel);
+
+        // Header superior del área principal
+        var topBar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 76,
+            BackColor = BgSurface,
+            Padding = new Padding(26, 14, 26, 12)
+        };
+        topBar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderColor, 1);
+            e.Graphics.DrawLine(pen, 0, topBar.Height - 1, topBar.Width, topBar.Height - 1);
+        };
+
+        _lblZoneTitle = new Label
+        {
+            Location = new Point(26, 14),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
+            ForeColor = TextPrimary
+        };
+        _lblZoneSubtitle = new Label
+        {
+            Location = new Point(26, 42),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = TextSecondary
+        };
+        _lblTopStatusPill = new Label
+        {
+            Text = "Sin conexión activa",
+            AutoSize = false,
+            Size = new Size(190, 30),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(topBar.Width - 216, 22),
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = BgSoft,
+            ForeColor = TextSecondary,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold)
+        };
+        topBar.Controls.AddRange([_lblZoneTitle, _lblZoneSubtitle, _lblTopStatusPill]);
+
+        // Host de Zonas
+        _contentHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = BgPage,
+            Padding = new Padding(24)
+        };
+
+        _pnlZoneRemote = BuildZoneRemote();
+        _pnlZoneSystemRest = BuildZoneSystemRest();
+        _pnlZoneSettings = BuildZoneSettings();
+        _pnlZoneLogs = BuildZoneLogs();
+
+        _contentHost.Controls.AddRange([_pnlZoneRemote, _pnlZoneSystemRest, _pnlZoneSettings, _pnlZoneLogs]);
+
+        var rightMain = new Panel { Dock = DockStyle.Fill };
+        rightMain.Controls.Add(_contentHost);
+        rightMain.Controls.Add(topBar);
+
+        Controls.Add(rightMain);
+        Controls.Add(sidebar);
+    }
+
+    private Button CreateNavButton(string title, string zoneKey, string subtitle)
+    {
+        var btn = new Button
+        {
+            Text = "   " + title,
+            Tag = (zoneKey, title, subtitle),
+            Dock = DockStyle.Top,
+            Height = 44,
+            FlatStyle = FlatStyle.Flat,
+            TextAlign = ContentAlignment.MiddleLeft,
+            BackColor = BgSurface,
+            ForeColor = TextSecondary,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 0, 6)
+        };
+        btn.FlatAppearance.BorderSize = 0;
+        btn.FlatAppearance.MouseOverBackColor = OrangeSoft;
+        btn.Click += (_, _) =>
+        {
+            if (zoneKey == "settings" && _settings.ProtectWithPin && !VerifyPinIfProtected("desbloquear la configuración"))
+            {
+                return;
+            }
+            SwitchZone(zoneKey, title, subtitle);
+        };
+        _navButtons.Add(btn);
+        return btn;
+    }
+
+    private void SwitchZone(string zoneKey, string title, string subtitle)
+    {
+        _lblZoneTitle.Text = title;
+        _lblZoneSubtitle.Text = subtitle;
+
+        _pnlZoneRemote.Visible = zoneKey == "remote";
+        _pnlZoneSystemRest.Visible = zoneKey == "rest";
+        _pnlZoneSettings.Visible = zoneKey == "settings";
+        _pnlZoneLogs.Visible = zoneKey == "logs";
+
+        foreach (var btn in _navButtons)
+        {
+            var tag = ((string Key, string Title, string Sub))btn.Tag!;
+            bool active = tag.Key == zoneKey;
+            btn.BackColor = active ? OrangeSoft : BgSurface;
+            btn.ForeColor = active ? OrangePrimary : TextSecondary;
+            btn.Font = new Font("Segoe UI", 9.5f, active ? FontStyle.Bold : FontStyle.Regular);
+        }
+    }
+
+    private Panel BuildZoneRemote()
+    {
+        var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
             RowCount = 1,
-            Padding = new Padding(14)
+            BackColor = BgPage
         };
-        mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
-        mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
 
-        // Left Column: Host + Viewer
-        var leftPanel = new TableLayoutPanel
+        // Card Izquierda: Anfitrión
+        var hostCard = CreateCard("Este Equipo (Acceso Entrante)", "Permite que otro técnico se conecte usando tu ID y PIN");
+        hostCard.Margin = new Padding(0, 0, 12, 0);
+        var hostBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 68, 22, 20) };
+
+        var lblNameCap = CreateFieldLabel("NOMBRE VISIBLE", new Point(22, 74));
+        _lblRemoteDisplayName = new Label
+        {
+            Location = new Point(22, 94),
+            Size = new Size(340, 24),
+            Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
+            ForeColor = TextPrimary
+        };
+
+        var lblIdCap = CreateFieldLabel("ID DE SESIÓN", new Point(22, 134));
+        _lblSessionId = new Label
+        {
+            Location = new Point(22, 154),
+            AutoSize = true,
+            Font = new Font("Consolas", 20f, FontStyle.Bold),
+            ForeColor = OrangePrimary
+        };
+        var btnCopyId = CreateSecondaryButton("Copiar ID", new Point(236, 156), new Size(92, 30));
+        btnCopyId.Click += (_, _) =>
+        {
+            Clipboard.SetText(_settings.SessionId);
+            AppendLog("Acceso", "ID de sesión copiado al portapapeles.");
+        };
+
+        var lblPinCap = CreateFieldLabel("PIN DE ACCESO", new Point(22, 206));
+        _lblPinValue = new Label
+        {
+            Location = new Point(22, 226),
+            AutoSize = true,
+            Font = new Font("Consolas", 17f, FontStyle.Bold),
+            ForeColor = TextPrimary
+        };
+        _btnTogglePinVisibility = CreateSecondaryButton("Mostrar", new Point(150, 226), new Size(76, 30));
+        _btnTogglePinVisibility.Click += (_, _) =>
+        {
+            _pinVisible = !_pinVisible;
+            RefreshPinLabel();
+        };
+
+        var btnCopyPin = CreateSecondaryButton("Copiar", new Point(232, 226), new Size(72, 30));
+        btnCopyPin.Click += (_, _) =>
+        {
+            Clipboard.SetText(_activePin);
+            AppendLog("Acceso", "PIN copiado al portapapeles.");
+        };
+
+        _btnRegenPin = CreateSecondaryButton("Nuevo PIN", new Point(310, 226), new Size(88, 30));
+        _btnRegenPin.Click += (_, _) =>
+        {
+            if (_settings.ProtectWithPin && !VerifyPinIfProtected("regenerar el PIN de acceso"))
+            {
+                return;
+            }
+            _activePin = JsonSettingsService.GeneratePin();
+            _hostServer.Pin = _activePin;
+            if (_settings.UsePermanentPin)
+            {
+                _settings.PermanentPin = _activePin;
+                _settingsService.Save(_settings);
+                _txtCfgPin.Text = _activePin;
+            }
+            RefreshPinLabel();
+            AppendLog("Seguridad", "Se generó un nuevo PIN de acceso.");
+        };
+
+        _btnToggleHost = CreatePrimaryButton("Iniciar Servidor Anfitrión", new Point(22, 286), new Size(230, 40));
+        _btnToggleHost.Click += async (_, _) => await ToggleHostServerAsync();
+
+        _lblHostStateDetail = new Label
+        {
+            Text = "El servicio de acceso remoto está detenido.",
+            Location = new Point(22, 338),
+            Size = new Size(370, 40),
+            ForeColor = TextSecondary
+        };
+
+        hostBody.Controls.AddRange([
+            lblNameCap, _lblRemoteDisplayName,
+            lblIdCap, _lblSessionId, btnCopyId,
+            lblPinCap, _lblPinValue, _btnTogglePinVisibility, btnCopyPin, _btnRegenPin,
+            _btnToggleHost, _lblHostStateDetail
+        ]);
+        hostCard.Controls.Add(hostBody);
+
+        // Card Derecha: Visor
+        var viewerCard = CreateCard("Conectar a Otra PC", "Ingresa los datos del equipo remoto para tomar el control");
+        viewerCard.Margin = new Padding(12, 0, 0, 0);
+        var viewerBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 68, 22, 20) };
+
+        var lblIp = CreateFieldLabel("DIRECCIÓN IP O HOSTNAME", new Point(22, 74));
+        _txtRemoteIp = CreateInputTextBox("127.0.0.1", new Point(22, 96), 250);
+
+        var lblPort = CreateFieldLabel("PUERTO", new Point(284, 74));
+        _txtRemotePort = CreateInputTextBox("7070", new Point(284, 96), 90);
+
+        var lblRemId = CreateFieldLabel("ID DE SESIÓN (OPCIONAL)", new Point(22, 142));
+        _txtRemoteSessionId = CreateInputTextBox(string.Empty, new Point(22, 164), 250);
+
+        var lblRemPin = CreateFieldLabel("PIN DE ACCESO", new Point(284, 142));
+        _txtRemotePin = CreateInputTextBox(string.Empty, new Point(284, 164), 90);
+
+        _btnConnectRemote = CreatePrimaryButton("Conectar y Controlar PC", new Point(22, 224), new Size(230, 40));
+        _btnConnectRemote.Click += async (_, _) => await ConnectToRemoteAsync();
+
+        var lblTip = new Label
+        {
+            Text = "Nota: Para pruebas locales en el mismo equipo, usa 127.0.0.1 junto con el PIN configurado.",
+            Location = new Point(22, 278),
+            Size = new Size(355, 42),
+            ForeColor = TextSecondary,
+            Font = new Font("Segoe UI", 8.5f)
+        };
+
+        viewerBody.Controls.AddRange([
+            lblIp, _txtRemoteIp, lblPort, _txtRemotePort,
+            lblRemId, _txtRemoteSessionId, lblRemPin, _txtRemotePin,
+            _btnConnectRemote, lblTip
+        ]);
+        viewerCard.Controls.Add(viewerBody);
+
+        grid.Controls.Add(hostCard, 0, 0);
+        grid.Controls.Add(viewerCard, 1, 0);
+        return grid;
+    }
+
+    private Panel BuildZoneSystemRest()
+    {
+        var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 2,
-            Margin = new Padding(0, 0, 8, 0)
+            BackColor = BgPage
         };
-        leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 58f));
-        leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 42f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 195));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-        leftPanel.Controls.Add(BuildHostCard(), 0, 0);
-        leftPanel.Controls.Add(BuildViewerCard(), 0, 1);
+        // Card Superior: Resumen de Hardware
+        var sysCard = CreateCard("Resumen del Equipo", "Información recolectada vía WMI y APIs del sistema");
+        sysCard.Margin = new Padding(0, 0, 0, 14);
+        var sysBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 66, 20, 12) };
 
-        // Right Column: PC Info + REST Layer
-        var rightCard = BuildSystemInfoAndRestCard();
+        _lblSysMachine = new Label { Location = new Point(20, 70), Size = new Size(420, 22), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = TextPrimary };
+        _lblSysOs = new Label { Location = new Point(450, 70), Size = new Size(380, 22), ForeColor = TextSecondary };
+        _lblSysCpu = new Label { Location = new Point(20, 98), Size = new Size(420, 22), ForeColor = TextSecondary };
+        _lblSysRam = new Label { Location = new Point(450, 98), Size = new Size(380, 22), ForeColor = TextSecondary };
+        _lblSysDiskNet = new Label { Location = new Point(20, 126), Size = new Size(640, 22), ForeColor = TextSecondary };
 
-        mainGrid.Controls.Add(leftPanel, 0, 0);
-        mainGrid.Controls.Add(rightCard, 1, 0);
+        _btnCollectInfo = CreateSecondaryButton("Actualizar Inventario", new Point(680, 122), new Size(165, 32));
+        _btnCollectInfo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _btnCollectInfo.Click += async (_, _) => await CollectSystemInfoAsync();
 
-        Controls.Add(mainGrid);
-        Controls.Add(header);
-    }
+        sysBody.Controls.AddRange([_lblSysMachine, _lblSysOs, _lblSysCpu, _lblSysRam, _lblSysDiskNet, _btnCollectInfo]);
+        sysCard.Controls.Add(sysBody);
 
-    private Panel BuildHostCard()
-    {
-        var card = CreateCard("1. Este Equipo (Anfitrión / Permitir Control)");
-        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 42, 14, 12) };
+        // Card Inferior: Capa REST + JSON
+        var restCard = CreateCard("Servicio REST de Telemetría", "Envía el inventario completo de la PC en formato JSON");
+        var restBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 66, 20, 16) };
 
-        var lblIdCaption = new Label { Text = "Tu ID de Sesión:", Location = new Point(14, 44), AutoSize = true, ForeColor = Color.FromArgb(148, 163, 184) };
-        _lblSessionId = new Label
-        {
-            Text = _sessionId,
-            Location = new Point(14, 66),
-            AutoSize = true,
-            Font = new Font("Consolas", 18f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(56, 189, 248)
-        };
-        var btnCopyId = CreateButton("Copiar ID", new Point(220, 68), new Size(85, 28), Color.FromArgb(51, 65, 85));
-        btnCopyId.Click += (_, _) => Clipboard.SetText(_sessionId);
+        var lblUrl = CreateFieldLabel("ENDPOINT REST (POST)", new Point(20, 70));
+        _txtRestUrl = CreateInputTextBox(_settings.RestConfig.EndpointUrl, new Point(20, 90), 420);
 
-        var lblPinCaption = new Label { Text = "PIN de Acceso:", Location = new Point(14, 108), AutoSize = true, ForeColor = Color.FromArgb(148, 163, 184) };
-        _lblPin = new Label
-        {
-            Text = _pin,
-            Location = new Point(14, 130),
-            AutoSize = true,
-            Font = new Font("Consolas", 16f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(52, 211, 153)
-        };
-        var btnRegenPin = CreateButton("Nuevo PIN", new Point(140, 130), new Size(95, 28), Color.FromArgb(51, 65, 85));
-        btnRegenPin.Click += (_, _) =>
-        {
-            _pin = GeneratePin();
-            _lblPin.Text = _pin;
-            _hostServer.Pin = _pin;
-            AppendHostLog($"PIN regenerado: {_pin}");
-        };
+        var lblHdr = CreateFieldLabel("HEADER API KEY", new Point(454, 70));
+        _txtApiKeyHeader = CreateInputTextBox(_settings.RestConfig.ApiKeyHeaderName, new Point(454, 90), 130);
 
-        var lblPort = new Label { Text = "Puerto TCP:", Location = new Point(14, 174), AutoSize = true };
-        _txtHostPort = CreateTextBox("7070", new Point(100, 171), 65);
-
-        var lblQuality = new Label { Text = "Calidad JPEG:", Location = new Point(180, 174), AutoSize = true };
-        _numQuality = new NumericUpDown
-        {
-            Location = new Point(275, 171),
-            Width = 55,
-            Minimum = 20,
-            Maximum = 95,
-            Value = 60,
-            BackColor = Color.FromArgb(30, 41, 59),
-            ForeColor = Color.White
-        };
-
-        var lblFps = new Label { Text = "FPS:", Location = new Point(342, 174), AutoSize = true };
-        _numFps = new NumericUpDown
-        {
-            Location = new Point(380, 171),
-            Width = 50,
-            Minimum = 5,
-            Maximum = 30,
-            Value = 18,
-            BackColor = Color.FromArgb(30, 41, 59),
-            ForeColor = Color.White
-        };
-
-        _btnToggleHost = CreateButton("Iniciar Servidor Anfitrión", new Point(14, 210), new Size(210, 34), Color.FromArgb(16, 185, 129));
-        _btnToggleHost.Click += async (_, _) => await ToggleHostServerAsync();
-
-        _lblHostStatus = new Label
-        {
-            Text = "Estado: Detenido",
-            Location = new Point(236, 218),
-            AutoSize = true,
-            ForeColor = Color.FromArgb(248, 113, 113)
-        };
-
-        _lstHostLog = new ListBox
-        {
-            Location = new Point(14, 254),
-            Size = new Size(440, 110),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-            BackColor = Color.FromArgb(15, 23, 42),
-            ForeColor = Color.FromArgb(203, 213, 225),
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Consolas", 8.5f)
-        };
-
-        body.Controls.AddRange([
-            lblIdCaption, _lblSessionId, btnCopyId,
-            lblPinCaption, _lblPin, btnRegenPin,
-            lblPort, _txtHostPort, lblQuality, _numQuality, lblFps, _numFps,
-            _btnToggleHost, _lblHostStatus, _lstHostLog
-        ]);
-        card.Controls.Add(body);
-        return card;
-    }
-
-    private Panel BuildViewerCard()
-    {
-        var card = CreateCard("2. Controlar Otra PC (Visor Remoto)");
-        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 42, 14, 12) };
-
-        var lblIp = new Label { Text = "IP / Host Remoto:", Location = new Point(14, 52), AutoSize = true };
-        _txtRemoteIp = CreateTextBox("127.0.0.1", new Point(140, 49), 180);
-
-        var lblRPort = new Label { Text = "Puerto:", Location = new Point(332, 52), AutoSize = true };
-        _txtRemotePort = CreateTextBox("7070", new Point(386, 49), 65);
-
-        var lblRId = new Label { Text = "ID Sesión (opc.):", Location = new Point(14, 90), AutoSize = true };
-        _txtRemoteSessionId = CreateTextBox(string.Empty, new Point(140, 87), 180);
-
-        var lblRPin = new Label { Text = "PIN:", Location = new Point(332, 90), AutoSize = true };
-        _txtRemotePin = CreateTextBox(string.Empty, new Point(372, 87), 79);
-
-        _btnConnectRemote = CreateButton("Conectar y Controlar PC", new Point(14, 134), new Size(230, 36), Color.FromArgb(14, 165, 233));
-        _btnConnectRemote.Click += async (_, _) => await ConnectToRemoteAsync();
-
-        var lblHint = new Label
-        {
-            Text = "Tip: Puedes probar en la misma PC usando 127.0.0.1 y el PIN generado arriba.",
-            Location = new Point(14, 182),
-            AutoSize = true,
-            ForeColor = Color.FromArgb(148, 163, 184),
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Italic)
-        };
-
-        body.Controls.AddRange([
-            lblIp, _txtRemoteIp, lblRPort, _txtRemotePort,
-            lblRId, _txtRemoteSessionId, lblRPin, _txtRemotePin,
-            _btnConnectRemote, lblHint
-        ]);
-        card.Controls.Add(body);
-        return card;
-    }
-
-    private Panel BuildSystemInfoAndRestCard()
-    {
-        var card = CreateCard("3. Información Completa de la PC & Capa de Servicio REST");
-        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 42, 14, 12) };
-
-        _lblSysSummary = new Label
-        {
-            Text = "Recolectando información de hardware, sistema operativo, discos y red...",
-            Location = new Point(14, 46),
-            Size = new Size(640, 46),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-            ForeColor = Color.FromArgb(203, 213, 225)
-        };
-
-        var lblRestUrl = new Label { Text = "Endpoint REST (POST):", Location = new Point(14, 102), AutoSize = true };
-        _txtRestUrl = CreateTextBox("https://httpbin.org/post", new Point(165, 99), 480);
-        _txtRestUrl.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-        var lblKeyHeader = new Label { Text = "Header API Key:", Location = new Point(14, 136), AutoSize = true };
-        _txtApiKeyHeader = CreateTextBox("X-Api-Key", new Point(165, 133), 130);
-
-        var lblKeyVal = new Label { Text = "Valor API Key:", Location = new Point(310, 136), AutoSize = true };
-        _txtApiKeyValue = CreateTextBox(string.Empty, new Point(405, 133), 240);
+        var lblKey = CreateFieldLabel("VALOR API KEY", new Point(596, 70));
+        _txtApiKeyValue = CreateInputTextBox(_settings.RestConfig.ApiKey, new Point(596, 90), 230);
         _txtApiKeyValue.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-        var lblBearer = new Label { Text = "Bearer Token (opc.):", Location = new Point(14, 170), AutoSize = true };
-        _txtBearerToken = CreateTextBox(string.Empty, new Point(165, 167), 270);
+        var lblBearer = CreateFieldLabel("BEARER TOKEN (OPCIONAL)", new Point(20, 126));
+        _txtBearerToken = CreateInputTextBox(_settings.RestConfig.BearerToken, new Point(20, 146), 310);
 
-        var lblAuto = new Label { Text = "Auto-envío (seg):", Location = new Point(450, 170), AutoSize = true };
+        var lblAuto = CreateFieldLabel("AUTO-ENVÍO (SEG)", new Point(344, 126));
         _numAutoInterval = new NumericUpDown
         {
-            Location = new Point(565, 167),
-            Width = 80,
+            Location = new Point(344, 146),
+            Width = 96,
             Minimum = 0,
             Maximum = 3600,
-            Value = 0,
-            BackColor = Color.FromArgb(30, 41, 59),
-            ForeColor = Color.White
+            Value = _settings.RestConfig.AutoSendIntervalSeconds,
+            BackColor = BgSurface,
+            ForeColor = TextPrimary
         };
         _numAutoInterval.ValueChanged += (_, _) => ConfigureAutoSendTimer();
 
-        _btnCollectInfo = CreateButton("Recolectar Info PC", new Point(14, 206), new Size(165, 34), Color.FromArgb(51, 65, 85));
-        _btnCollectInfo.Click += async (_, _) => await CollectSystemInfoAsync();
-
-        _btnSendRest = CreateButton("Enviar Info a Servicio REST", new Point(190, 206), new Size(215, 34), Color.FromArgb(99, 102, 241));
+        _btnSendRest = CreatePrimaryButton("Enviar Info a Servicio REST", new Point(454, 142), new Size(215, 34));
         _btnSendRest.Click += async (_, _) => await CollectAndSendRestAsync();
 
-        var btnCopyJson = CreateButton("Copiar JSON", new Point(416, 206), new Size(115, 34), Color.FromArgb(51, 65, 85));
+        var btnCopyJson = CreateSecondaryButton("Copiar JSON", new Point(680, 142), new Size(115, 34));
         btnCopyJson.Click += (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(_txtJsonPreview.Text))
             {
                 Clipboard.SetText(_txtJsonPreview.Text);
                 _lblRestStatus.Text = "JSON copiado al portapapeles.";
+                _lblRestStatus.ForeColor = OrangePrimary;
             }
         };
 
         _lblRestStatus = new Label
         {
-            Text = "Listo para recolectar y enviar telemetría REST.",
-            Location = new Point(14, 248),
-            Size = new Size(640, 22),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-            ForeColor = Color.FromArgb(56, 189, 248)
+            Text = "Listo para enviar inventario al servicio REST.",
+            Location = new Point(20, 186),
+            Size = new Size(800, 22),
+            ForeColor = TextSecondary
         };
 
         _txtJsonPreview = new TextBox
         {
-            Location = new Point(14, 276),
-            Size = new Size(640, 400),
+            Location = new Point(20, 212),
+            Size = new Size(810, 170),
             Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Both,
             WordWrap = false,
-            BackColor = Color.FromArgb(15, 23, 42),
-            ForeColor = Color.FromArgb(167, 243, 208),
-            Font = new Font("Consolas", 9f),
+            BackColor = BgSoft,
+            ForeColor = TextPrimary,
+            Font = new Font("Consolas", 8.5f),
             BorderStyle = BorderStyle.FixedSingle
         };
 
-        body.Controls.AddRange([
-            _lblSysSummary,
-            lblRestUrl, _txtRestUrl,
-            lblKeyHeader, _txtApiKeyHeader, lblKeyVal, _txtApiKeyValue,
+        restBody.Controls.AddRange([
+            lblUrl, _txtRestUrl, lblHdr, _txtApiKeyHeader, lblKey, _txtApiKeyValue,
             lblBearer, _txtBearerToken, lblAuto, _numAutoInterval,
-            _btnCollectInfo, _btnSendRest, btnCopyJson,
-            _lblRestStatus, _txtJsonPreview
+            _btnSendRest, btnCopyJson, _lblRestStatus, _txtJsonPreview
         ]);
+        restCard.Controls.Add(restBody);
+
+        layout.Controls.Add(sysCard, 0, 0);
+        layout.Controls.Add(restCard, 0, 1);
+        return layout;
+    }
+
+    private Panel BuildZoneSettings()
+    {
+        var scrollHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = BgPage
+        };
+
+        var stack = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 2,
+            RowCount = 2,
+            BackColor = BgPage
+        };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+
+        // Card 1: Identidad y PIN
+        var idCard = CreateCard("Identidad y PIN Permanente", "Define cómo se verá este equipo y su clave de acceso");
+        idCard.Height = 290;
+        idCard.Margin = new Padding(0, 0, 12, 14);
+        var idBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 68, 20, 16) };
+
+        var lblDName = CreateFieldLabel("NOMBRE VISIBLE DEL EQUIPO", new Point(20, 72));
+        _txtCfgDisplayName = CreateInputTextBox(_settings.DisplayName, new Point(20, 92), 340);
+
+        var lblPin = CreateFieldLabel("PIN PERMANENTE", new Point(20, 130));
+        _txtCfgPin = CreateInputTextBox(_settings.PermanentPin, new Point(20, 150), 210);
+        _txtCfgPin.UseSystemPasswordChar = true;
+
+        _chkCfgShowPin = new CheckBox
+        {
+            Text = "Mostrar PIN",
+            Location = new Point(242, 152),
+            AutoSize = true,
+            ForeColor = TextSecondary
+        };
+        _chkCfgShowPin.CheckedChanged += (_, _) => _txtCfgPin.UseSystemPasswordChar = !_chkCfgShowPin.Checked;
+
+        _chkCfgUsePermanentPin = new CheckBox
+        {
+            Text = "Usar siempre este PIN permanente",
+            Location = new Point(20, 186),
+            AutoSize = true,
+            ForeColor = TextPrimary
+        };
+
+        var lblPort = CreateFieldLabel("PUERTO TCP", new Point(20, 220));
+        _txtCfgPort = CreateInputTextBox(_settings.HostPort.ToString(), new Point(20, 240), 90);
+
+        var lblQual = CreateFieldLabel("CALIDAD JPEG", new Point(126, 220));
+        _numCfgQuality = new NumericUpDown { Location = new Point(126, 240), Width = 80, Minimum = 20, Maximum = 95, Value = _settings.JpegQuality };
+
+        var lblFps = CreateFieldLabel("FPS", new Point(222, 220));
+        _numCfgFps = new NumericUpDown { Location = new Point(222, 240), Width = 70, Minimum = 5, Maximum = 30, Value = _settings.TargetFps };
+
+        idBody.Controls.AddRange([
+            lblDName, _txtCfgDisplayName,
+            lblPin, _txtCfgPin, _chkCfgShowPin, _chkCfgUsePermanentPin,
+            lblPort, _txtCfgPort, lblQual, _numCfgQuality, lblFps, _numCfgFps
+        ]);
+        idCard.Controls.Add(idBody);
+
+        // Card 2: Seguridad Anti-Manipulación
+        var secCard = CreateCard("Protección y Bandeja del Sistema", "Evita que terceros cierren o manipulen la aplicación");
+        secCard.Height = 290;
+        secCard.Margin = new Padding(12, 0, 0, 14);
+        var secBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 68, 20, 16) };
+
+        _chkCfgProtectPin = new CheckBox
+        {
+            Text = "Bloquear cierre, cambios y detención del servidor con PIN",
+            Location = new Point(20, 76),
+            Size = new Size(360, 40),
+            ForeColor = TextPrimary,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+        };
+
+        var lblProtectHint = new Label
+        {
+            Text = "Si está activo, nadie podrá cerrar la aplicación desde la bandeja, detener el anfitrión ni entrar a Configuración sin ingresar el PIN.",
+            Location = new Point(20, 118),
+            Size = new Size(360, 44),
+            ForeColor = TextSecondary,
+            Font = new Font("Segoe UI", 8.5f)
+        };
+
+        _chkCfgMinimizeTray = new CheckBox
+        {
+            Text = "Minimizar a la bandeja del sistema (System Tray) al cerrar",
+            Location = new Point(20, 174),
+            Size = new Size(360, 26),
+            ForeColor = TextPrimary
+        };
+
+        _chkCfgAutoStartHost = new CheckBox
+        {
+            Text = "Iniciar servidor anfitrión automáticamente al abrir",
+            Location = new Point(20, 206),
+            Size = new Size(360, 26),
+            ForeColor = TextPrimary
+        };
+
+        secBody.Controls.AddRange([_chkCfgProtectPin, lblProtectHint, _chkCfgMinimizeTray, _chkCfgAutoStartHost]);
+        secCard.Controls.Add(secBody);
+
+        // Card 3: Inicio con Windows & Instalación (ocupa 2 columnas)
+        var winCard = CreateCard("Inicio Automático con Windows e Instalación", "Configura ejecución persistente al encender el equipo");
+        winCard.Height = 200;
+        winCard.Margin = new Padding(0, 0, 0, 14);
+        var winBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 68, 20, 16) };
+
+        _chkCfgStartWithWindows = new CheckBox
+        {
+            Text = "Iniciar automáticamente con Windows (en segundo plano en la bandeja)",
+            Location = new Point(20, 74),
+            Size = new Size(520, 24),
+            ForeColor = TextPrimary
+        };
+
+        _lblInstallState = new Label
+        {
+            Location = new Point(20, 106),
+            Size = new Size(760, 22),
+            ForeColor = TextSecondary
+        };
+
+        var btnSaveSettings = CreatePrimaryButton("Guardar Toda la Configuración", new Point(20, 140), new Size(235, 38));
+        btnSaveSettings.Click += (_, _) => SaveSettingsFromUi();
+
+        _btnInstallApp = CreateSecondaryButton("Instalar en el Equipo + Auto-inicio", new Point(270, 140), new Size(245, 38));
+        _btnInstallApp.Click += (_, _) => InstallApplicationAction();
+
+        _btnUninstallApp = CreateSecondaryButton("Desinstalar", new Point(528, 140), new Size(120, 38));
+        _btnUninstallApp.ForeColor = RedDanger;
+        _btnUninstallApp.Click += (_, _) => UninstallApplicationAction();
+
+        winBody.Controls.AddRange([_chkCfgStartWithWindows, _lblInstallState, btnSaveSettings, _btnInstallApp, _btnUninstallApp]);
+        winCard.Controls.Add(winBody);
+
+        stack.Controls.Add(idCard, 0, 0);
+        stack.Controls.Add(secCard, 1, 0);
+        stack.Controls.Add(winCard, 0, 1);
+        stack.SetColumnSpan(winCard, 2);
+
+        scrollHost.Controls.Add(stack);
+        return scrollHost;
+    }
+
+    private Panel BuildZoneLogs()
+    {
+        var card = CreateCard("Registro de Actividad", "Eventos recientes del servidor anfitrión, seguridad y capa REST");
+        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 68, 20, 20) };
+
+        var btnClear = CreateSecondaryButton("Limpiar Registro", new Point(20, 72), new Size(140, 32));
+        btnClear.Click += (_, _) => _lstActivityLog.Items.Clear();
+
+        _lstActivityLog = new ListBox
+        {
+            Location = new Point(20, 114),
+            Size = new Size(800, 420),
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+            BackColor = BgSoft,
+            ForeColor = TextPrimary,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Consolas", 9f)
+        };
+
+        body.Controls.AddRange([btnClear, _lstActivityLog]);
         card.Controls.Add(body);
         return card;
     }
 
+    private void InitializeTray()
+    {
+        var trayMenu = new ContextMenuStrip();
+        var itemOpen = new ToolStripMenuItem("Abrir BuhoRemoteDesk");
+        itemOpen.Click += (_, _) => RestoreFromTray();
+
+        var itemExit = new ToolStripMenuItem("Salir completamente");
+        itemExit.Click += (_, _) => RequestFullExit();
+
+        trayMenu.Items.Add(itemOpen);
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add(itemExit);
+
+        _trayIcon = new NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Text = $"BuhoRemoteDesk ({_settings.DisplayName})",
+            ContextMenuStrip = trayMenu,
+            Visible = true
+        };
+        _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+    }
+
     private void WireHostEvents()
     {
-        _hostServer.StatusChanged += (_, msg) => AppendHostLog(msg);
-        _hostServer.ClientConnected += (_, client) => AppendHostLog($"[CONECTADO] Visor: {client}");
-        _hostServer.ClientDisconnected += (_, client) => AppendHostLog($"[DESCONECTADO] Visor: {client}");
+        _hostServer.StatusChanged += (_, msg) => AppendLog("Servidor", msg);
+        _hostServer.ClientConnected += (_, client) => AppendLog("Conexión", $"Visor conectado: {client}");
+        _hostServer.ClientDisconnected += (_, client) => AppendLog("Conexión", $"Visor desconectado: {client}");
+    }
+
+    private void ApplySettingsToUi()
+    {
+        _lblSidebarDisplayName.Text = _settings.DisplayName;
+        _lblRemoteDisplayName.Text = _settings.DisplayName;
+        _lblSessionId.Text = _settings.SessionId;
+        RefreshPinLabel();
+
+        _txtCfgDisplayName.Text = _settings.DisplayName;
+        _txtCfgPin.Text = _settings.PermanentPin;
+        _chkCfgUsePermanentPin.Checked = _settings.UsePermanentPin;
+        _txtCfgPort.Text = _settings.HostPort.ToString();
+        _numCfgQuality.Value = Math.Clamp(_settings.JpegQuality, 20, 95);
+        _numCfgFps.Value = Math.Clamp(_settings.TargetFps, 5, 30);
+        _chkCfgProtectPin.Checked = _settings.ProtectWithPin;
+        _chkCfgMinimizeTray.Checked = _settings.MinimizeToTrayOnClose;
+        _chkCfgAutoStartHost.Checked = _settings.AutoStartHostOnLaunch;
+        _chkCfgStartWithWindows.Checked = _settings.StartWithWindows;
+
+        _hostServer.DisplayName = _settings.DisplayName;
+        _hostServer.Pin = _activePin;
+        _trayIcon.Text = $"BuhoRemoteDesk ({_settings.DisplayName})";
+
+        RefreshInstallStatus();
+    }
+
+    private void RefreshPinLabel()
+    {
+        _lblPinValue.Text = _pinVisible ? _activePin : new string('•', Math.Max(6, _activePin.Length));
+        _btnTogglePinVisibility.Text = _pinVisible ? "Ocultar" : "Mostrar";
+    }
+
+    private void RefreshInstallStatus()
+    {
+        bool installed = _windowsIntegration.IsInstalled();
+        bool startup = _windowsIntegration.IsStartupEnabled();
+        _lblInstallState.Text = installed
+            ? $"Instalado en: {_windowsIntegration.InstallDirectory} | Inicio con Windows: {(startup ? "Activado" : "Desactivado")}"
+            : $"Modo portable (no instalado). Ruta de instalación: {_windowsIntegration.InstallDirectory}";
+        _btnUninstallApp.Enabled = installed;
+    }
+
+    private void SaveSettingsFromUi()
+    {
+        if (string.IsNullOrWhiteSpace(_txtCfgDisplayName.Text))
+        {
+            MessageBox.Show(this, "El nombre visible no puede estar vacío.", "Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (_chkCfgUsePermanentPin.Checked && _txtCfgPin.Text.Trim().Length < 4)
+        {
+            MessageBox.Show(this, "El PIN permanente debe tener al menos 4 caracteres.", "Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (!int.TryParse(_txtCfgPort.Text, out int port) || port < 1 || port > 65535)
+        {
+            MessageBox.Show(this, "Ingresa un puerto TCP válido (1 - 65535).", "Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _settings.DisplayName = _txtCfgDisplayName.Text.Trim();
+        _settings.PermanentPin = _txtCfgPin.Text.Trim();
+        _settings.UsePermanentPin = _chkCfgUsePermanentPin.Checked;
+        _settings.HostPort = port;
+        _settings.JpegQuality = (int)_numCfgQuality.Value;
+        _settings.TargetFps = (int)_numCfgFps.Value;
+        _settings.ProtectWithPin = _chkCfgProtectPin.Checked;
+        _settings.MinimizeToTrayOnClose = _chkCfgMinimizeTray.Checked;
+        _settings.AutoStartHostOnLaunch = _chkCfgAutoStartHost.Checked;
+        _settings.StartWithWindows = _chkCfgStartWithWindows.Checked;
+
+        _settings.RestConfig.EndpointUrl = _txtRestUrl.Text.Trim();
+        _settings.RestConfig.ApiKeyHeaderName = _txtApiKeyHeader.Text.Trim();
+        _settings.RestConfig.ApiKey = _txtApiKeyValue.Text.Trim();
+        _settings.RestConfig.BearerToken = _txtBearerToken.Text.Trim();
+        _settings.RestConfig.AutoSendIntervalSeconds = (int)_numAutoInterval.Value;
+
+        if (_settings.UsePermanentPin)
+        {
+            _activePin = _settings.PermanentPin;
+        }
+
+        _settingsService.Save(_settings);
+        _windowsIntegration.SetStartupEnabled(_settings.StartWithWindows);
+        ApplySettingsToUi();
+
+        AppendLog("Configuración", "Configuración guardada correctamente.");
+        MessageBox.Show(this, "Configuración guardada y aplicada.", "BuhoRemoteDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void InstallApplicationAction()
+    {
+        try
+        {
+            SaveSettingsFromUi();
+            string installedExe = _windowsIntegration.InstallApplication(enableStartup: true);
+            _settings.StartWithWindows = true;
+            _chkCfgStartWithWindows.Checked = true;
+            _settingsService.Save(_settings);
+            RefreshInstallStatus();
+            AppendLog("Instalación", $"Aplicación instalada en {installedExe} con inicio automático.");
+            MessageBox.Show(
+                this,
+                $"BuhoRemoteDesk instalado correctamente en:\n{installedExe}\n\nEl inicio automático con Windows ha sido activado.",
+                "Instalación Completa",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Error durante la instalación: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void UninstallApplicationAction()
+    {
+        if (_settings.ProtectWithPin && !VerifyPinIfProtected("desinstalar la aplicación"))
+        {
+            return;
+        }
+
+        try
+        {
+            _windowsIntegration.UninstallApplication();
+            _settings.StartWithWindows = false;
+            _chkCfgStartWithWindows.Checked = false;
+            _settingsService.Save(_settings);
+            RefreshInstallStatus();
+            AppendLog("Instalación", "Aplicación desinstalada y quitada del inicio de Windows.");
+            MessageBox.Show(this, "Desinstalación completada.", "BuhoRemoteDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Error al desinstalar: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private async Task ToggleHostServerAsync()
     {
         if (_hostServer.IsRunning)
         {
+            if (_settings.ProtectWithPin && !VerifyPinIfProtected("detener el servidor anfitrión"))
+            {
+                return;
+            }
+
             await _hostServer.StopAsync();
-            _btnToggleHost.Text = "Iniciar Servidor Anfitrión";
-            _btnToggleHost.BackColor = Color.FromArgb(16, 185, 129);
-            _lblHostStatus.Text = "Estado: Detenido";
-            _lblHostStatus.ForeColor = Color.FromArgb(248, 113, 113);
+            UpdateHostUiState(running: false);
             return;
         }
 
-        if (!int.TryParse(_txtHostPort.Text, out int port) || port < 1 || port > 65535)
+        await StartHostServerAsync();
+    }
+
+    private async Task StartHostServerAsync()
+    {
+        if (_hostServer.IsRunning) return;
+
+        _hostServer.DisplayName = _settings.DisplayName;
+        _hostServer.JpegQuality = _settings.JpegQuality;
+        _hostServer.TargetFps = _settings.TargetFps;
+        await _hostServer.StartAsync(_settings.HostPort, _settings.SessionId, _activePin);
+        UpdateHostUiState(running: true);
+    }
+
+    private void UpdateHostUiState(bool running)
+    {
+        if (running)
         {
-            MessageBox.Show(this, "Ingresa un puerto TCP válido (1 - 65535).", "Puerto inválido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
+            _btnToggleHost.Text = "Detener Servidor Anfitrión";
+            _btnToggleHost.BackColor = RedDanger;
+            _lblHostStateDetail.Text = $"Escuchando conexiones entrantes en el puerto TCP {_settings.HostPort}.";
+            _lblSidebarStatus.Text = $"● En línea (:{_settings.HostPort})";
+            _lblSidebarStatus.ForeColor = GreenSuccess;
+            _lblTopStatusPill.Text = $"En línea · Puerto {_settings.HostPort}";
+            _lblTopStatusPill.BackColor = Color.FromArgb(240, 253, 244);
+            _lblTopStatusPill.ForeColor = GreenSuccess;
         }
-
-        _hostServer.JpegQuality = (int)_numQuality.Value;
-        _hostServer.TargetFps = (int)_numFps.Value;
-        await _hostServer.StartAsync(port, _sessionId, _pin);
-
-        _btnToggleHost.Text = "Detener Servidor Anfitrión";
-        _btnToggleHost.BackColor = Color.FromArgb(239, 68, 68);
-        _lblHostStatus.Text = $"Estado: Activo (:{port})";
-        _lblHostStatus.ForeColor = Color.FromArgb(52, 211, 153);
+        else
+        {
+            _btnToggleHost.Text = "Iniciar Servidor Anfitrión";
+            _btnToggleHost.BackColor = OrangePrimary;
+            _lblHostStateDetail.Text = "El servicio de acceso remoto está detenido.";
+            _lblSidebarStatus.Text = "● Servidor detenido";
+            _lblSidebarStatus.ForeColor = TextSecondary;
+            _lblTopStatusPill.Text = "Servidor detenido";
+            _lblTopStatusPill.BackColor = BgSoft;
+            _lblTopStatusPill.ForeColor = TextSecondary;
+        }
     }
 
     private async Task ConnectToRemoteAsync()
     {
-        if (string.IsNullOrWhiteSpace(_txtRemoteIp.Text) ||
-            !int.TryParse(_txtRemotePort.Text, out int port))
+        if (string.IsNullOrWhiteSpace(_txtRemoteIp.Text) || !int.TryParse(_txtRemotePort.Text, out int port))
         {
             MessageBox.Show(this, "Ingresa una IP/Host y puerto válidos.", "Datos incompletos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -439,7 +1066,7 @@ public sealed class MainForm : Form
                 {
                     SessionId = _txtRemoteSessionId.Text.Trim(),
                     Pin = _txtRemotePin.Text.Trim(),
-                    ViewerMachineName = Environment.MachineName
+                    ViewerMachineName = _settings.DisplayName
                 });
 
             if (!response.Accepted)
@@ -449,6 +1076,7 @@ public sealed class MainForm : Form
                 return;
             }
 
+            AppendLog("Visor", $"Conectado a {response.HostMachineName} ({_txtRemoteIp.Text}:{port})");
             var viewerForm = new RemoteViewerForm(
                 viewerClient,
                 string.IsNullOrWhiteSpace(response.HostMachineName) ? _txtRemoteIp.Text : response.HostMachineName,
@@ -473,18 +1101,22 @@ public sealed class MainForm : Form
         _btnCollectInfo.Enabled = false;
         try
         {
-            _lastCollectedInfo = await _systemInfoCollector.CollectAsync(_sessionId);
-            double ramGb = Math.Round(_lastCollectedInfo.Memory.TotalPhysicalBytes / (1024.0 * 1024 * 1024), 2);
-            _lblSysSummary.Text =
-                $"Equipo: {_lastCollectedInfo.MachineName} ({_lastCollectedInfo.CurrentUser}) | SO: {_lastCollectedInfo.OsName}\r\n" +
-                $"CPU: {_lastCollectedInfo.Processor.Name} | RAM: {ramGb} GB ({_lastCollectedInfo.Memory.UsagePercentage}% usada) | Discos: {_lastCollectedInfo.Disks.Count} | Red: {_lastCollectedInfo.NetworkInterfaces.Count}";
+            _lastCollectedInfo = await _systemInfoCollector.CollectAsync(_settings.SessionId);
+            _lastCollectedInfo.DisplayName = _settings.DisplayName;
+
+            double ramTotalGb = Math.Round(_lastCollectedInfo.Memory.TotalPhysicalBytes / (1024.0 * 1024 * 1024), 2);
+            _lblSysMachine.Text = $"Equipo: {_lastCollectedInfo.DisplayName} ({_lastCollectedInfo.MachineName}) — Usuario: {_lastCollectedInfo.CurrentUser}";
+            _lblSysOs.Text = $"SO: {_lastCollectedInfo.OsName} ({_lastCollectedInfo.OsArchitecture})";
+            _lblSysCpu.Text = $"CPU: {_lastCollectedInfo.Processor.Name} ({_lastCollectedInfo.Processor.PhysicalCores}C/{_lastCollectedInfo.Processor.LogicalProcessors}T)";
+            _lblSysRam.Text = $"RAM: {ramTotalGb} GB total ({_lastCollectedInfo.Memory.UsagePercentage}% en uso)";
+            _lblSysDiskNet.Text = $"Discos detectados: {_lastCollectedInfo.Disks.Count} | Adaptadores de red: {_lastCollectedInfo.NetworkInterfaces.Count} | Monitores: {_lastCollectedInfo.Monitors.Count}";
 
             _txtJsonPreview.Text = JsonSerializer.Serialize(_lastCollectedInfo, PrettyJsonOptions);
         }
         catch (Exception ex)
         {
-            _lblRestStatus.Text = $"Error recolectando info: {ex.Message}";
-            _lblRestStatus.ForeColor = Color.FromArgb(248, 113, 113);
+            _lblRestStatus.Text = $"Error recolectando inventario: {ex.Message}";
+            _lblRestStatus.ForeColor = RedDanger;
         }
         finally
         {
@@ -497,15 +1129,7 @@ public sealed class MainForm : Form
         _btnSendRest.Enabled = false;
         try
         {
-            if (_lastCollectedInfo is null)
-            {
-                await CollectSystemInfoAsync();
-            }
-            else
-            {
-                _lastCollectedInfo = await _systemInfoCollector.CollectAsync(_sessionId);
-                _txtJsonPreview.Text = JsonSerializer.Serialize(_lastCollectedInfo, PrettyJsonOptions);
-            }
+            await CollectSystemInfoAsync();
 
             var config = new RestTelemetryConfig
             {
@@ -517,18 +1141,20 @@ public sealed class MainForm : Form
             };
 
             _lblRestStatus.Text = "Enviando inventario al servicio REST...";
-            _lblRestStatus.ForeColor = Color.FromArgb(56, 189, 248);
+            _lblRestStatus.ForeColor = OrangePrimary;
 
             var result = await _restTelemetryService.SendSystemInfoAsync(_lastCollectedInfo!, config);
             if (result.Success)
             {
                 _lblRestStatus.Text = $"[OK HTTP {result.StatusCode}] Enviado en {result.DurationMs} ms ({result.SentAtUtc.ToLocalTime():HH:mm:ss})";
-                _lblRestStatus.ForeColor = Color.FromArgb(52, 211, 153);
+                _lblRestStatus.ForeColor = GreenSuccess;
+                AppendLog("REST", $"Inventario enviado correctamente (HTTP {result.StatusCode}, {result.DurationMs} ms).");
             }
             else
             {
                 _lblRestStatus.Text = $"[ERROR] {result.ErrorMessage} ({result.DurationMs} ms)";
-                _lblRestStatus.ForeColor = Color.FromArgb(248, 113, 113);
+                _lblRestStatus.ForeColor = RedDanger;
+                AppendLog("REST", $"Error enviando inventario: {result.ErrorMessage}");
             }
         }
         finally
@@ -546,84 +1172,195 @@ public sealed class MainForm : Form
             _autoSendTimer.Interval = seconds * 1000;
             _autoSendTimer.Start();
             _lblRestStatus.Text = $"Auto-envío REST activado cada {seconds}s.";
+            _lblRestStatus.ForeColor = OrangePrimary;
         }
     }
 
-    private void AppendHostLog(string message)
+    private bool VerifyPinIfProtected(string actionDescription)
+    {
+        if (!_settings.ProtectWithPin) return true;
+
+        using var dlg = new PinPromptDialog($"Ingresa el PIN de seguridad para {actionDescription}:");
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+        {
+            return false;
+        }
+
+        if (!string.Equals(dlg.EnteredPin, _activePin, StringComparison.Ordinal))
+        {
+            AppendLog("Seguridad", $"Intento fallido de PIN al intentar {actionDescription}.");
+            MessageBox.Show(this, "PIN incorrecto.", "Acceso denegado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        return true;
+    }
+
+    private async void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
+        {
+            if (_settings.MinimizeToTrayOnClose)
+            {
+                e.Cancel = true;
+                HideToTray(showBalloon: true);
+                return;
+            }
+
+            if (_settings.ProtectWithPin && !VerifyPinIfProtected("cerrar BuhoRemoteDesk"))
+            {
+                e.Cancel = true;
+                return;
+            }
+        }
+
+        _autoSendTimer.Stop();
+        _trayIcon.Visible = false;
+        _trayIcon.Dispose();
+        await _hostServer.DisposeAsync();
+    }
+
+    private void HideToTray(bool showBalloon)
+    {
+        Hide();
+        ShowInTaskbar = false;
+        if (showBalloon)
+        {
+            _trayIcon.ShowBalloonTip(2500, "BuhoRemoteDesk", "La aplicación sigue ejecutándose en segundo plano.", ToolTipIcon.Info);
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        ShowInTaskbar = true;
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void RequestFullExit()
+    {
+        if (_settings.ProtectWithPin && !VerifyPinIfProtected("salir completamente de BuhoRemoteDesk"))
+        {
+            return;
+        }
+        _allowExit = true;
+        Close();
+    }
+
+    private void AppendLog(string category, string message)
     {
         if (IsDisposed || !IsHandleCreated) return;
         BeginInvoke(() =>
         {
             if (IsDisposed) return;
-            _lstHostLog.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {message}");
-            if (_lstHostLog.Items.Count > 100)
+            _lstActivityLog.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] [{category}] {message}");
+            if (_lstActivityLog.Items.Count > 200)
             {
-                _lstHostLog.Items.RemoveAt(_lstHostLog.Items.Count - 1);
+                _lstActivityLog.Items.RemoveAt(_lstActivityLog.Items.Count - 1);
             }
         });
     }
 
-    private static Panel CreateCard(string title)
+    // Helpers UI Blanco & Naranja
+    private static Panel CreateCard(string title, string subtitle)
     {
-        var panel = new Panel
+        var card = new Panel
         {
             Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(31, 41, 55),
-            Margin = new Padding(0, 0, 0, 10)
+            BackColor = BgSurface
         };
-        var titleBar = new Label
+        card.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderColor, 1);
+            e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+        };
+
+        var header = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 56,
+            BackColor = BgSurface
+        };
+        header.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderColor, 1);
+            e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
+        };
+
+        var lblTitle = new Label
         {
             Text = title,
-            Dock = DockStyle.Top,
-            Height = 36,
-            BackColor = Color.FromArgb(30, 41, 59),
-            ForeColor = Color.FromArgb(226, 232, 240),
+            Location = new Point(20, 10),
+            AutoSize = true,
             Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(12, 0, 0, 0)
+            ForeColor = TextPrimary
         };
-        panel.Controls.Add(titleBar);
-        return panel;
+        var lblSub = new Label
+        {
+            Text = subtitle,
+            Location = new Point(20, 32),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = TextSecondary
+        };
+        header.Controls.AddRange([lblTitle, lblSub]);
+        card.Controls.Add(header);
+        return card;
     }
 
-    private static TextBox CreateTextBox(string text, Point location, int width) => new()
+    private static Label CreateFieldLabel(string text, Point location) => new()
+    {
+        Text = text,
+        Location = location,
+        AutoSize = true,
+        Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+        ForeColor = TextSecondary
+    };
+
+    private static TextBox CreateInputTextBox(string text, Point location, int width) => new()
     {
         Text = text,
         Location = location,
         Width = width,
-        BackColor = Color.FromArgb(15, 23, 42),
-        ForeColor = Color.White,
+        BackColor = BgSurface,
+        ForeColor = TextPrimary,
         BorderStyle = BorderStyle.FixedSingle
     };
 
-    private static Button CreateButton(string text, Point location, Size size, Color backColor) => new()
+    private static Button CreatePrimaryButton(string text, Point location, Size size)
     {
-        Text = text,
-        Location = location,
-        Size = size,
-        BackColor = backColor,
-        ForeColor = Color.White,
-        FlatStyle = FlatStyle.Flat,
-        Cursor = Cursors.Hand,
-        Font = new Font("Segoe UI", 9f, FontStyle.Bold)
-    };
-
-    private static string GenerateSessionId()
-    {
-        int part1 = RandomNumberGenerator.GetInt32(100, 999);
-        int part2 = RandomNumberGenerator.GetInt32(100, 999);
-        int part3 = RandomNumberGenerator.GetInt32(100, 999);
-        return $"{part1} {part2} {part3}";
+        var btn = new Button
+        {
+            Text = text,
+            Location = location,
+            Size = size,
+            BackColor = OrangePrimary,
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+        };
+        btn.FlatAppearance.BorderSize = 0;
+        btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(194, 65, 12);
+        return btn;
     }
 
-    private static string GeneratePin()
+    private static Button CreateSecondaryButton(string text, Point location, Size size)
     {
-        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        Span<char> pin = stackalloc char[6];
-        for (int i = 0; i < pin.Length; i++)
+        var btn = new Button
         {
-            pin[i] = chars[RandomNumberGenerator.GetInt32(chars.Length)];
-        }
-        return new string(pin);
+            Text = text,
+            Location = location,
+            Size = size,
+            BackColor = BgSoft,
+            ForeColor = TextPrimary,
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI", 9f, FontStyle.Regular)
+        };
+        btn.FlatAppearance.BorderColor = BorderColor;
+        btn.FlatAppearance.MouseOverBackColor = OrangeSoft;
+        return btn;
     }
 }

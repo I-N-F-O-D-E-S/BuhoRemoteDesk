@@ -37,36 +37,36 @@ public sealed class RemoteViewerForm : Form
         _remoteWidth = Math.Max(1, remoteWidth);
         _remoteHeight = Math.Max(1, remoteHeight);
 
-        Text = $"BuhoRemoteDesk - Control Remoto [{_hostTitle}]";
+        Text = $"BuhoRemoteDesk — Control Remoto [{_hostTitle}]";
         Size = new Size(1200, 760);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(15, 23, 42);
+        BackColor = Color.FromArgb(248, 250, 252);
         KeyPreview = true;
 
         var toolStrip = new ToolStrip
         {
             GripStyle = ToolStripGripStyle.Hidden,
-            BackColor = Color.FromArgb(30, 41, 59),
-            ForeColor = Color.White,
-            Renderer = new ToolStripProfessionalRenderer()
+            BackColor = Color.White,
+            ForeColor = Color.FromArgb(15, 23, 42),
+            Padding = new Padding(8, 4, 8, 4)
         };
 
         var lblHost = new ToolStripLabel($"Equipo: {_hostTitle} ({_remoteWidth}x{_remoteHeight})")
         {
-            ForeColor = Color.FromArgb(56, 189, 248),
+            ForeColor = Color.FromArgb(234, 88, 12),
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
         };
 
         _lblStats = new ToolStripLabel("FPS: 0")
         {
-            ForeColor = Color.FromArgb(203, 213, 225)
+            ForeColor = Color.FromArgb(71, 85, 105)
         };
 
         _btnToggleInput = new ToolStripButton("Control Mouse/Teclado: ON")
         {
             Checked = true,
             CheckOnClick = true,
-            ForeColor = Color.White
+            ForeColor = Color.FromArgb(15, 23, 42)
         };
         _btnToggleInput.CheckedChanged += (_, _) =>
         {
@@ -78,7 +78,7 @@ public sealed class RemoteViewerForm : Form
         {
             Checked = true,
             CheckOnClick = true,
-            ForeColor = Color.White
+            ForeColor = Color.FromArgb(15, 23, 42)
         };
         _btnFitScreen.CheckedChanged += (_, _) =>
         {
@@ -91,7 +91,7 @@ public sealed class RemoteViewerForm : Form
 
         var btnDisconnect = new ToolStripButton("Desconectar")
         {
-            ForeColor = Color.FromArgb(248, 113, 113),
+            ForeColor = Color.FromArgb(220, 38, 38),
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
             Alignment = ToolStripItemAlignment.Right
         };

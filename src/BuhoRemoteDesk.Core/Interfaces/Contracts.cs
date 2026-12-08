@@ -46,6 +46,7 @@ public interface IRemoteHostServer : IAsyncDisposable
     bool IsRunning { get; }
     int Port { get; }
     string SessionId { get; }
+    string DisplayName { get; set; }
     string Pin { get; set; }
     int JpegQuality { get; set; }
     int TargetFps { get; set; }
@@ -76,4 +77,27 @@ public interface IRemoteViewerClient : IAsyncDisposable
 
     Task SendInputAsync(RemoteInputEvent inputEvent, CancellationToken cancellationToken = default);
     Task DisconnectAsync();
+}
+
+/// <summary>
+/// Servicio de persistencia de configuración local de la aplicación.
+/// </summary>
+public interface ISettingsService
+{
+    string SettingsFilePath { get; }
+    AppSettings Load();
+    void Save(AppSettings settings);
+}
+
+/// <summary>
+/// Servicio de integración con Windows: inicio automático con el sistema e instalación local.
+/// </summary>
+public interface IWindowsIntegrationService
+{
+    string InstallDirectory { get; }
+    bool IsStartupEnabled();
+    void SetStartupEnabled(bool enabled, string? executablePath = null);
+    bool IsInstalled();
+    string InstallApplication(bool enableStartup);
+    void UninstallApplication();
 }

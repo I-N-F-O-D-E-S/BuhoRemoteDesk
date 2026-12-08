@@ -20,6 +20,7 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
     public bool IsRunning { get; private set; }
     public int Port { get; private set; }
     public string SessionId { get; private set; } = string.Empty;
+    public string DisplayName { get; set; } = Environment.MachineName;
     public string Pin { get; set; } = string.Empty;
     public int JpegQuality { get; set; } = 60;
     public int TargetFps { get; set; } = 18;
@@ -132,13 +133,14 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
                                          SessionId.Replace(" ", string.Empty),
                                          StringComparison.OrdinalIgnoreCase));
 
+                string hostLabel = string.IsNullOrWhiteSpace(DisplayName) ? Environment.MachineName : DisplayName;
                 if (!validPin || !validSession)
                 {
                     var rejected = new RemoteHandshakeResponse
                     {
                         Accepted = false,
                         Message = "ID de sesión o PIN incorrecto.",
-                        HostMachineName = Environment.MachineName
+                        HostMachineName = hostLabel
                     };
                     await RemoteProtocol.WritePacketAsync(
                         stream,
@@ -154,7 +156,7 @@ public sealed class TcpRemoteHostServer : IRemoteHostServer
                 {
                     Accepted = true,
                     Message = "Conexión autorizada.",
-                    HostMachineName = Environment.MachineName,
+                    HostMachineName = hostLabel,
                     ScreenWidth = width,
                     ScreenHeight = height
                 };
