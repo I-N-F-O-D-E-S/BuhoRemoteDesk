@@ -12,3 +12,4 @@ packages/
 publish/
 TestResults/
 *.log
+secrets.local.json

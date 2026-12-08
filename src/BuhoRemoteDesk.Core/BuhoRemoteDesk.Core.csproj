@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup Condition="Exists('secrets.local.json')">
+    <EmbeddedResource Include="secrets.local.json" LogicalName="BuhoRemoteDesk.Core.secrets.local.json" />
+  </ItemGroup>
+
 </Project>
