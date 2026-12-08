@@ -1,0 +1,79 @@
+using BuhoRemoteDesk.Core.Models;
+
+namespace BuhoRemoteDesk.Core.Interfaces;
+
+/// <summary>
+/// Servicio encargado de recolectar toda la información de hardware, SO y red de la PC local.
+/// </summary>
+public interface ISystemInfoCollector
+{
+    Task<PcSystemInfo> CollectAsync(string sessionId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Capa de comunicación REST para enviar la información de la PC a un servicio externo.
+/// </summary>
+public interface IRestTelemetryService
+{
+    Task<TelemetrySendResult> SendSystemInfoAsync(
+        PcSystemInfo systemInfo,
+        RestTelemetryConfig config,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Servicio de captura de pantalla del equipo anfitrión.
+/// </summary>
+public interface IScreenCaptureService
+{
+    (int Width, int Height) GetPrimaryScreenSize();
+    RemoteFrame CapturePrimaryScreen(int jpegQuality = 65);
+}
+
+/// <summary>
+/// Servicio de inyección de eventos de mouse y teclado en el equipo anfitrión.
+/// </summary>
+public interface IInputInjectorService
+{
+    void InjectInput(RemoteInputEvent inputEvent);
+}
+
+/// <summary>
+/// Servidor de control remoto que acepta conexiones entrantes y transmite la pantalla.
+/// </summary>
+public interface IRemoteHostServer : IAsyncDisposable
+{
+    bool IsRunning { get; }
+    int Port { get; }
+    string SessionId { get; }
+    string Pin { get; set; }
+    int JpegQuality { get; set; }
+    int TargetFps { get; set; }
+
+    event EventHandler<string>? StatusChanged;
+    event EventHandler<string>? ClientConnected;
+    event EventHandler<string>? ClientDisconnected;
+
+    Task StartAsync(int port, string sessionId, string pin, CancellationToken cancellationToken = default);
+    Task StopAsync();
+}
+
+/// <summary>
+/// Cliente visor que se conecta a un anfitrión remoto, recibe frames y envía eventos de entrada.
+/// </summary>
+public interface IRemoteViewerClient : IAsyncDisposable
+{
+    bool IsConnected { get; }
+
+    event EventHandler<RemoteFrame>? FrameReceived;
+    event EventHandler<string>? Disconnected;
+
+    Task<RemoteHandshakeResponse> ConnectAsync(
+        string hostAddress,
+        int port,
+        RemoteHandshakeRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task SendInputAsync(RemoteInputEvent inputEvent, CancellationToken cancellationToken = default);
+    Task DisconnectAsync();
+}

@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BuhoRemoteDesk.App/BuhoRemoteDesk.App.csproj" />
+    <Project Path="src/BuhoRemoteDesk.Core/BuhoRemoteDesk.Core.csproj" />
+    <Project Path="src/BuhoRemoteDesk.Infrastructure/BuhoRemoteDesk.Infrastructure.csproj" />
+  </Folder>
+</Solution>

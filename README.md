@@ -1,0 +1,109 @@
+# BuhoRemoteDesk
+
+Aplicación de escritorio en **C# (.NET 8 WinForms)** con arquitectura en capas para **control remoto de PC** (estilo AnyDesk) y **recolección + envío de inventario completo del equipo hacia un servicio REST**.
+
+---
+
+## Arquitectura del Proyecto
+
+```text
+BuhoRemoteDesk/
+├── BuhoRemoteDesk.slnx
+├── README.md
+└── src/
+    ├── BuhoRemoteDesk.Core/              # Capa de Dominio y Contratos
+    │   ├── Interfaces/
+    │   │   └── Contracts.cs              # ISystemInfoCollector, IRestTelemetryService, IScreenCaptureService, etc.
+    │   └── Models/
+    │       ├── PcSystemInfo.cs           # Modelo completo de hardware, SO, discos, red y monitores
+    │       ├── RemoteControlModels.cs    # Frames JPEG, eventos de entrada y handshake
+    │       └── RestTelemetryConfig.cs    # Configuración y resultado de envío REST
+    │
+    ├── BuhoRemoteDesk.Infrastructure/    # Capa de Negocio e Infraestructura
+    │   ├── SystemInfo/
+    │   │   └── WindowsSystemInfoCollector.cs  # Recolección vía WMI + APIs nativas de Windows
+    │   ├── Rest/
+    │   │   └── RestTelemetryService.cs        # Cliente HTTP/REST (JSON, API Key, Bearer Token)
+    │   └── RemoteControl/
+    │       ├── GdiScreenCaptureService.cs     # Captura de pantalla con compresión JPEG
+    │       ├── Win32InputInjectorService.cs   # Inyección de mouse y teclado (SendInput / user32.dll)
+    │       ├── RemoteProtocol.cs              # Protocolo binario TCP con framing
+    │       ├── TcpRemoteHostServer.cs         # Servidor anfitrión (autenticación por ID/PIN)
+    │       └── TcpRemoteViewerClient.cs       # Cliente visor remoto
+    │
+    └── BuhoRemoteDesk.App/               # Capa Vista (Windows Forms)
+        ├── Program.cs
+        └── Forms/
+            ├── MainForm.cs               # Panel principal: Anfitrión, Visor, Info PC y REST
+            └── RemoteViewerForm.cs       # Ventana de control remoto en tiempo real
+```
+
+---
+
+## Funcionalidades Principales
+
+### 1. Control Remoto de PC (estilo AnyDesk)
+- **Modo Anfitrión (Host):**
+  - Genera un **ID de Sesión** de 9 dígitos y un **PIN** de acceso temporal (regenerable).
+  - Escucha conexiones TCP en el puerto configurado (por defecto `7070`).
+  - Transmite la pantalla en frames JPEG con calidad y FPS configurables.
+  - Recibe e inyecta eventos reales de **mouse** (movimiento absoluto, clics izquierdo/derecho/central, rueda) y **teclado** mediante `SendInput` (`user32.dll`).
+- **Modo Visor (Viewer):**
+  - Conecta por IP/Hostname, puerto, ID de sesión (opcional) y PIN.
+  - Muestra la pantalla remota en tiempo real con ajuste automático a la ventana, contador de FPS y control interactivo de mouse y teclado.
+
+### 2. Inventario Completo de la PC
+`WindowsSystemInfoCollector` obtiene mediante WMI y .NET:
+- **Equipo y Usuario:** nombre de máquina, dominio/grupo de trabajo, usuario actual, arquitectura 64-bit.
+- **Sistema Operativo:** nombre, versión, compilación, arquitectura, fecha de último arranque y tiempo activo (*uptime*).
+- **Procesador (CPU):** nombre, fabricante, núcleos físicos, procesadores lógicos, frecuencia máxima (MHz).
+- **Memoria (RAM):** total, disponible, usada, porcentaje de uso y módulos físicos instalados.
+- **Placa Base y BIOS:** fabricante, producto, número de serie, proveedor y versión de BIOS.
+- **Tarjetas Gráficas (GPU):** nombre, versión de driver, VRAM y resolución actual.
+- **Discos:** unidad, etiqueta, tipo, sistema de archivos, espacio total, libre, usado y porcentaje.
+- **Interfaces de Red:** nombre, descripción, tipo, estado operativo, dirección MAC, IPs IPv4/IPv6 y velocidad (Mbps).
+- **Monitores:** nombre de dispositivo, si es principal, resolución y bits por píxel.
+
+### 3. Capa de Servicio REST
+`RestTelemetryService` envía el objeto `PcSystemInfo` serializado en JSON (`camelCase`) vía `POST` HTTP/HTTPS a cualquier endpoint REST:
+- Soporte para cabecera personalizada de **API Key** (ej. `X-Api-Key`).
+- Soporte para autenticación **Bearer Token**.
+- Timeout configurable y reporte detallado (`StatusCode`, `DurationMs`, `ResponseBody`, `ErrorMessage`).
+- Opción de **auto-envío periódico** en segundos desde la interfaz.
+
+---
+
+## Requisitos y Ejecución
+
+- **Sistema Operativo:** Windows 10 / 11
+- **SDK:** .NET 8 SDK (`net8.0-windows`)
+
+### Compilar y ejecutar desde consola
+```powershell
+dotnet build --configuration Release
+dotnet run --project src/BuhoRemoteDesk.App/BuhoRemoteDesk.App.csproj
+```
+
+---
+
+## Contrato JSON enviado al Servicio REST
+
+El método `IRestTelemetryService.SendSystemInfoAsync(...)` realiza un `HTTP POST` con `Content-Type: application/json` con la estructura de `PcSystemInfo`:
+
+```json
+{
+  "collectedAtUtc": "2026-12-08T14:30:00Z",
+  "sessionId": "482 910 357",
+  "machineName": "PC-SOPORTE-01",
+  "domainOrWorkgroup": "WORKGROUP",
+  "currentUser": "PC-SOPORTE-01\\Usuario",
+  "osName": "Microsoft Windows 11 Pro",
+  "processor": { "name": "...", "physicalCores": 8, "logicalProcessors": 16 },
+  "memory": { "totalPhysicalBytes": 17179869184, "usagePercentage": 45.2 },
+  "motherboard": { "manufacturer": "...", "product": "..." },
+  "gpus": [],
+  "disks": [],
+  "networkInterfaces": [],
+  "monitors": []
+}
+```
