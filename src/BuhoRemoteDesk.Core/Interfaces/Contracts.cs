@@ -101,3 +101,23 @@ public interface IWindowsIntegrationService
     string InstallApplication(bool enableStartup);
     void UninstallApplication();
 }
+
+/// <summary>
+/// Servicio de directorio para registrar equipos y resolver IP/Puerto a partir de su ID de sesión.
+/// </summary>
+public interface IPeerDirectoryService
+{
+    string GetLocalLanIpAddress();
+
+    Task<PeerDirectoryEntry?> RegisterPeerAsync(
+        string baseUrl,
+        string apiKey,
+        PeerRegistrationRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<PeerDirectoryEntry?> ResolvePeerByIdAsync(
+        string baseUrl,
+        string apiKey,
+        string sessionId,
+        CancellationToken cancellationToken = default);
+}

@@ -1,5 +1,6 @@
 using BuhoRemoteDesk.App.Forms;
 using BuhoRemoteDesk.Infrastructure.Configuration;
+using BuhoRemoteDesk.Infrastructure.PeerDirectory;
 using BuhoRemoteDesk.Infrastructure.RemoteControl;
 using BuhoRemoteDesk.Infrastructure.Rest;
 using BuhoRemoteDesk.Infrastructure.SystemIntegration;
@@ -19,6 +20,7 @@ internal static class Program
 
         var settingsService = new JsonSettingsService();
         var windowsIntegrationService = new WindowsIntegrationService();
+        var peerDirectoryService = new RestPeerDirectoryService();
         var systemInfoCollector = new WindowsSystemInfoCollector();
         var restTelemetryService = new RestTelemetryService();
         var screenCaptureService = new GdiScreenCaptureService();
@@ -28,6 +30,7 @@ internal static class Program
         Application.Run(new MainForm(
             settingsService,
             windowsIntegrationService,
+            peerDirectoryService,
             systemInfoCollector,
             restTelemetryService,
             hostServer,

@@ -36,6 +36,7 @@ public sealed class MainForm : Form
 
     private readonly ISettingsService _settingsService;
     private readonly IWindowsIntegrationService _windowsIntegration;
+    private readonly IPeerDirectoryService _peerDirectoryService;
     private readonly ISystemInfoCollector _systemInfoCollector;
     private readonly IRestTelemetryService _restTelemetryService;
     private readonly IRemoteHostServer _hostServer;
@@ -47,6 +48,7 @@ public sealed class MainForm : Form
     private bool _allowExit;
     private PcSystemInfo? _lastCollectedInfo;
     private readonly System.Windows.Forms.Timer _autoSendTimer;
+    private readonly System.Windows.Forms.Timer _directoryHeartbeatTimer;
 
     // Navigation & Shell
     private readonly List<Button> _navButtons = [];
@@ -77,6 +79,8 @@ public sealed class MainForm : Form
     private TextBox _txtRemotePort = null!;
     private TextBox _txtRemoteSessionId = null!;
     private TextBox _txtRemotePin = null!;
+    private CheckBox _chkDirectIpMode = null!;
+    private Panel _pnlDirectIpFields = null!;
     private Button _btnConnectRemote = null!;
 
     // Zona 2: Equipo & REST
@@ -107,6 +111,8 @@ public sealed class MainForm : Form
     private CheckBox _chkCfgMinimizeTray = null!;
     private CheckBox _chkCfgAutoStartHost = null!;
     private CheckBox _chkCfgStartWithWindows = null!;
+    private TextBox _txtCfgDirectoryUrl = null!;
+    private TextBox _txtCfgDirectoryApiKey = null!;
     private Label _lblInstallState = null!;
     private Button _btnInstallApp = null!;
     private Button _btnUninstallApp = null!;
@@ -117,6 +123,7 @@ public sealed class MainForm : Form
     public MainForm(
         ISettingsService settingsService,
         IWindowsIntegrationService windowsIntegration,
+        IPeerDirectoryService peerDirectoryService,
         ISystemInfoCollector systemInfoCollector,
         IRestTelemetryService restTelemetryService,
         IRemoteHostServer hostServer,
@@ -124,6 +131,7 @@ public sealed class MainForm : Form
     {
         _settingsService = settingsService;
         _windowsIntegration = windowsIntegration;
+        _peerDirectoryService = peerDirectoryService;
         _systemInfoCollector = systemInfoCollector;
         _restTelemetryService = restTelemetryService;
         _hostServer = hostServer;
@@ -137,6 +145,9 @@ public sealed class MainForm : Form
 
         _autoSendTimer = new System.Windows.Forms.Timer();
         _autoSendTimer.Tick += async (_, _) => await CollectAndSendRestAsync();
+
+        _directoryHeartbeatTimer = new System.Windows.Forms.Timer { Interval = 45_000 };
+        _directoryHeartbeatTimer.Tick += async (_, _) => await RegisterPeerInDirectoryAsync(isOnline: true);
 
         InitializeShell();
         InitializeTray();
@@ -497,38 +508,56 @@ public sealed class MainForm : Form
         ]);
         hostCard.Controls.Add(hostBody);
 
-        // Card Derecha: Visor
-        var viewerCard = CreateCard("Conectar a Otra PC", "Ingresa los datos del equipo remoto para tomar el control");
+        // Card Derecha: Visor (Conexión por ID como AnyDesk)
+        var viewerCard = CreateCard("Conectar a Otra PC", "Ingresa el ID de sesión y el PIN del equipo remoto");
         viewerCard.Margin = new Padding(12, 0, 0, 0);
         var viewerBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 68, 22, 20) };
 
-        var lblIp = CreateFieldLabel("DIRECCIÓN IP O HOSTNAME", new Point(22, 74));
-        _txtRemoteIp = CreateInputTextBox("127.0.0.1", new Point(22, 96), 250);
+        var lblRemId = CreateFieldLabel("ID DE SESIÓN REMOTO", new Point(22, 74));
+        _txtRemoteSessionId = CreateInputTextBox(string.Empty, new Point(22, 96), 250);
+        _txtRemoteSessionId.Font = new Font("Consolas", 11f, FontStyle.Bold);
 
-        var lblPort = CreateFieldLabel("PUERTO", new Point(284, 74));
-        _txtRemotePort = CreateInputTextBox("7070", new Point(284, 96), 90);
+        var lblRemPin = CreateFieldLabel("PIN DE ACCESO", new Point(284, 74));
+        _txtRemotePin = CreateInputTextBox(string.Empty, new Point(284, 96), 96);
+        _txtRemotePin.Font = new Font("Consolas", 11f, FontStyle.Bold);
 
-        var lblRemId = CreateFieldLabel("ID DE SESIÓN (OPCIONAL)", new Point(22, 142));
-        _txtRemoteSessionId = CreateInputTextBox(string.Empty, new Point(22, 164), 250);
+        _chkDirectIpMode = new CheckBox
+        {
+            Text = "Conexión directa por IP/Puerto (sin servidor de directorio)",
+            Location = new Point(22, 138),
+            AutoSize = true,
+            ForeColor = TextSecondary
+        };
 
-        var lblRemPin = CreateFieldLabel("PIN DE ACCESO", new Point(284, 142));
-        _txtRemotePin = CreateInputTextBox(string.Empty, new Point(284, 164), 90);
+        _pnlDirectIpFields = new Panel
+        {
+            Location = new Point(22, 166),
+            Size = new Size(364, 56),
+            Visible = false
+        };
+        var lblIp = CreateFieldLabel("DIRECCIÓN IP O HOSTNAME", new Point(0, 0));
+        _txtRemoteIp = CreateInputTextBox("127.0.0.1", new Point(0, 20), 250);
+        var lblPort = CreateFieldLabel("PUERTO", new Point(262, 0));
+        _txtRemotePort = CreateInputTextBox("7070", new Point(262, 20), 96);
+        _pnlDirectIpFields.Controls.AddRange([lblIp, _txtRemoteIp, lblPort, _txtRemotePort]);
 
-        _btnConnectRemote = CreatePrimaryButton("Conectar y Controlar PC", new Point(22, 224), new Size(230, 40));
+        _chkDirectIpMode.CheckedChanged += (_, _) => _pnlDirectIpFields.Visible = _chkDirectIpMode.Checked;
+
+        _btnConnectRemote = CreatePrimaryButton("Conectar por ID", new Point(22, 232), new Size(230, 40));
         _btnConnectRemote.Click += async (_, _) => await ConnectToRemoteAsync();
 
         var lblTip = new Label
         {
-            Text = "Nota: Para pruebas locales en el mismo equipo, usa 127.0.0.1 junto con el PIN configurado.",
-            Location = new Point(22, 278),
-            Size = new Size(355, 42),
+            Text = "La aplicación consultará el ID en el Directorio REST para obtener la IP y puerto automáticamente.",
+            Location = new Point(22, 286),
+            Size = new Size(364, 42),
             ForeColor = TextSecondary,
             Font = new Font("Segoe UI", 8.5f)
         };
 
         viewerBody.Controls.AddRange([
-            lblIp, _txtRemoteIp, lblPort, _txtRemotePort,
             lblRemId, _txtRemoteSessionId, lblRemPin, _txtRemotePin,
+            _chkDirectIpMode, _pnlDirectIpFields,
             _btnConnectRemote, lblTip
         ]);
         viewerCard.Controls.Add(viewerBody);
@@ -756,38 +785,47 @@ public sealed class MainForm : Form
         secBody.Controls.AddRange([_chkCfgProtectPin, lblProtectHint, _chkCfgMinimizeTray, _chkCfgAutoStartHost]);
         secCard.Controls.Add(secBody);
 
-        // Card 3: Inicio con Windows & Instalación (ocupa 2 columnas)
-        var winCard = CreateCard("Inicio Automático con Windows e Instalación", "Configura ejecución persistente al encender el equipo");
-        winCard.Height = 200;
+        // Card 3: Inicio con Windows, Directorio & Instalación (ocupa 2 columnas)
+        var winCard = CreateCard("Directorio por ID, Inicio con Windows e Instalación", "Configura el servidor de directorio REST y ejecución persistente");
+        winCard.Height = 255;
         winCard.Margin = new Padding(0, 0, 0, 14);
         var winBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 68, 20, 16) };
+
+        var lblDirUrl = CreateFieldLabel("URL BASE API DIRECTORIO (CAPROVER / PYTHON)", new Point(20, 72));
+        _txtCfgDirectoryUrl = CreateInputTextBox(_settings.DirectoryBaseUrl, new Point(20, 92), 410);
+
+        var lblDirKey = CreateFieldLabel("API KEY DIRECTORIO (OPCIONAL)", new Point(446, 72));
+        _txtCfgDirectoryApiKey = CreateInputTextBox(_settings.DirectoryApiKey, new Point(446, 92), 260);
 
         _chkCfgStartWithWindows = new CheckBox
         {
             Text = "Iniciar automáticamente con Windows (en segundo plano en la bandeja)",
-            Location = new Point(20, 74),
+            Location = new Point(20, 130),
             Size = new Size(520, 24),
             ForeColor = TextPrimary
         };
 
         _lblInstallState = new Label
         {
-            Location = new Point(20, 106),
+            Location = new Point(20, 162),
             Size = new Size(760, 22),
             ForeColor = TextSecondary
         };
 
-        var btnSaveSettings = CreatePrimaryButton("Guardar Toda la Configuración", new Point(20, 140), new Size(235, 38));
+        var btnSaveSettings = CreatePrimaryButton("Guardar Toda la Configuración", new Point(20, 196), new Size(235, 38));
         btnSaveSettings.Click += (_, _) => SaveSettingsFromUi();
 
-        _btnInstallApp = CreateSecondaryButton("Instalar en el Equipo + Auto-inicio", new Point(270, 140), new Size(245, 38));
+        _btnInstallApp = CreateSecondaryButton("Instalar en el Equipo + Auto-inicio", new Point(270, 196), new Size(245, 38));
         _btnInstallApp.Click += (_, _) => InstallApplicationAction();
 
-        _btnUninstallApp = CreateSecondaryButton("Desinstalar", new Point(528, 140), new Size(120, 38));
+        _btnUninstallApp = CreateSecondaryButton("Desinstalar", new Point(528, 196), new Size(120, 38));
         _btnUninstallApp.ForeColor = RedDanger;
         _btnUninstallApp.Click += (_, _) => UninstallApplicationAction();
 
-        winBody.Controls.AddRange([_chkCfgStartWithWindows, _lblInstallState, btnSaveSettings, _btnInstallApp, _btnUninstallApp]);
+        winBody.Controls.AddRange([
+            lblDirUrl, _txtCfgDirectoryUrl, lblDirKey, _txtCfgDirectoryApiKey,
+            _chkCfgStartWithWindows, _lblInstallState, btnSaveSettings, _btnInstallApp, _btnUninstallApp
+        ]);
         winCard.Controls.Add(winBody);
 
         stack.Controls.Add(idCard, 0, 0);
@@ -870,6 +908,8 @@ public sealed class MainForm : Form
         _chkCfgMinimizeTray.Checked = _settings.MinimizeToTrayOnClose;
         _chkCfgAutoStartHost.Checked = _settings.AutoStartHostOnLaunch;
         _chkCfgStartWithWindows.Checked = _settings.StartWithWindows;
+        _txtCfgDirectoryUrl.Text = _settings.DirectoryBaseUrl;
+        _txtCfgDirectoryApiKey.Text = _settings.DirectoryApiKey;
 
         _hostServer.DisplayName = _settings.DisplayName;
         _hostServer.Pin = _activePin;
@@ -924,6 +964,8 @@ public sealed class MainForm : Form
         _settings.MinimizeToTrayOnClose = _chkCfgMinimizeTray.Checked;
         _settings.AutoStartHostOnLaunch = _chkCfgAutoStartHost.Checked;
         _settings.StartWithWindows = _chkCfgStartWithWindows.Checked;
+        _settings.DirectoryBaseUrl = _txtCfgDirectoryUrl.Text.Trim();
+        _settings.DirectoryApiKey = _txtCfgDirectoryApiKey.Text.Trim();
 
         _settings.RestConfig.EndpointUrl = _txtRestUrl.Text.Trim();
         _settings.RestConfig.ApiKeyHeaderName = _txtApiKeyHeader.Text.Trim();
@@ -1000,6 +1042,8 @@ public sealed class MainForm : Form
                 return;
             }
 
+            _directoryHeartbeatTimer.Stop();
+            await RegisterPeerInDirectoryAsync(isOnline: false);
             await _hostServer.StopAsync();
             UpdateHostUiState(running: false);
             return;
@@ -1017,6 +1061,42 @@ public sealed class MainForm : Form
         _hostServer.TargetFps = _settings.TargetFps;
         await _hostServer.StartAsync(_settings.HostPort, _settings.SessionId, _activePin);
         UpdateHostUiState(running: true);
+
+        await RegisterPeerInDirectoryAsync(isOnline: true);
+        _directoryHeartbeatTimer.Start();
+    }
+
+    private async Task RegisterPeerInDirectoryAsync(bool isOnline)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.DirectoryBaseUrl))
+        {
+            return;
+        }
+
+        try
+        {
+            var entry = await _peerDirectoryService.RegisterPeerAsync(
+                _settings.DirectoryBaseUrl,
+                _settings.DirectoryApiKey,
+                new PeerRegistrationRequest
+                {
+                    SessionId = _settings.SessionId,
+                    DisplayName = _settings.DisplayName,
+                    MachineName = Environment.MachineName,
+                    IpAddress = _peerDirectoryService.GetLocalLanIpAddress(),
+                    Port = _settings.HostPort,
+                    IsOnline = isOnline
+                });
+
+            if (entry is not null && isOnline)
+            {
+                AppendLog("Directorio", $"Registrado en API ({entry.IpAddress}:{entry.Port})");
+            }
+        }
+        catch
+        {
+            // No interrumpir el servidor local si la API externa está temporalmente inaccesible
+        }
     }
 
     private void UpdateHostUiState(bool running)
@@ -1047,21 +1127,61 @@ public sealed class MainForm : Form
 
     private async Task ConnectToRemoteAsync()
     {
-        if (string.IsNullOrWhiteSpace(_txtRemoteIp.Text) || !int.TryParse(_txtRemotePort.Text, out int port))
+        bool directIp = _chkDirectIpMode.Checked;
+        string targetIp;
+        int targetPort;
+
+        if (!directIp && string.IsNullOrWhiteSpace(_txtRemoteSessionId.Text))
+        {
+            MessageBox.Show(this, "Ingresa el ID de Sesión del equipo remoto.", "Datos incompletos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (directIp && (string.IsNullOrWhiteSpace(_txtRemoteIp.Text) || !int.TryParse(_txtRemotePort.Text, out _)))
         {
             MessageBox.Show(this, "Ingresa una IP/Host y puerto válidos.", "Datos incompletos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
         _btnConnectRemote.Enabled = false;
-        _btnConnectRemote.Text = "Conectando...";
+        _btnConnectRemote.Text = directIp ? "Conectando..." : "Buscando ID...";
 
         var viewerClient = new TcpRemoteViewerClient();
         try
         {
+            if (directIp)
+            {
+                targetIp = _txtRemoteIp.Text.Trim();
+                targetPort = int.Parse(_txtRemotePort.Text.Trim());
+            }
+            else
+            {
+                var resolved = await _peerDirectoryService.ResolvePeerByIdAsync(
+                    _settings.DirectoryBaseUrl,
+                    _settings.DirectoryApiKey,
+                    _txtRemoteSessionId.Text.Trim());
+
+                if (resolved is null)
+                {
+                    await viewerClient.DisposeAsync();
+                    MessageBox.Show(
+                        this,
+                        $"No se encontró el ID '{_txtRemoteSessionId.Text.Trim()}' en el Directorio ({_settings.DirectoryBaseUrl}).\n\nVerifica que el equipo remoto esté en línea o usa la conexión directa por IP.",
+                        "ID no encontrado",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
+                targetIp = resolved.IpAddress;
+                targetPort = resolved.Port;
+                AppendLog("Directorio", $"ID {_txtRemoteSessionId.Text.Trim()} resuelto -> {targetIp}:{targetPort} ({resolved.DisplayName})");
+            }
+
+            _btnConnectRemote.Text = "Conectando...";
             var response = await viewerClient.ConnectAsync(
-                _txtRemoteIp.Text,
-                port,
+                targetIp,
+                targetPort,
                 new RemoteHandshakeRequest
                 {
                     SessionId = _txtRemoteSessionId.Text.Trim(),
@@ -1076,10 +1196,10 @@ public sealed class MainForm : Form
                 return;
             }
 
-            AppendLog("Visor", $"Conectado a {response.HostMachineName} ({_txtRemoteIp.Text}:{port})");
+            AppendLog("Visor", $"Conectado a {response.HostMachineName} ({targetIp}:{targetPort})");
             var viewerForm = new RemoteViewerForm(
                 viewerClient,
-                string.IsNullOrWhiteSpace(response.HostMachineName) ? _txtRemoteIp.Text : response.HostMachineName,
+                string.IsNullOrWhiteSpace(response.HostMachineName) ? targetIp : response.HostMachineName,
                 response.ScreenWidth,
                 response.ScreenHeight);
             viewerForm.Show(this);
@@ -1092,7 +1212,7 @@ public sealed class MainForm : Form
         finally
         {
             _btnConnectRemote.Enabled = true;
-            _btnConnectRemote.Text = "Conectar y Controlar PC";
+            _btnConnectRemote.Text = "Conectar por ID";
         }
     }
 

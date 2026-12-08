@@ -35,7 +35,14 @@ BuhoRemoteDesk/
         ├── Program.cs
         └── Forms/
             ├── MainForm.cs               # Panel principal: Anfitrión, Visor, Info PC y REST
+            ├── PinPromptDialog.cs        # Diálogo de verificación de PIN de seguridad
             └── RemoteViewerForm.cs       # Ventana de control remoto en tiempo real
+
+api/                                      # API Python (FastAPI + SQLAlchemy + SQLite/MySQL)
+├── main.py                               # Endpoints de Directorio por ID y Telemetría
+├── requirements.txt
+├── Dockerfile
+└── captain-definition                    # Despliegue directo en CapRover
 ```
 
 ---
@@ -95,6 +102,28 @@ La aplicación cuenta con navegación lateral dividida en 4 zonas:
 dotnet build --configuration Release
 dotnet run --project src/BuhoRemoteDesk.App/BuhoRemoteDesk.App.csproj
 ```
+
+---
+
+## Despliegue de la API Python en CapRover (`api/`)
+
+La carpeta `api/` incluye una API en **FastAPI + SQLAlchemy ORM** lista para desplegar en **CapRover**:
+
+1. **Almacenamiento persistente (SQLite por defecto):**
+   - Usa `sqlite:////data/buhoremote.db`.
+   - En CapRover, entra a **App Configs → Persistent Directories** y agrega el volumen:
+     - **Path in App:** `/data`
+   - Si deseas usar **MySQL**, solo agrega la variable de entorno:
+     - `DATABASE_URL=mysql+pymysql://usuario:password@host:3306/basededatos`
+2. **Seguridad opcional:**
+   - Define `API_KEY=tu-clave-secreta` en las variables de entorno de CapRover para exigir el header `X-Api-Key`.
+3. **Endpoints principales:**
+   - `GET /health` — Estado del servicio
+   - `POST /api/peers/register` — Registra/actualiza `sessionId`, `displayName`, `ipAddress` y `port`
+   - `GET /api/peers/{session_id}` — Resuelve un ID de sesión a su IP y puerto
+   - `GET /api/peers` — Lista todos los equipos registrados
+   - `POST /api/telemetry` — Guarda el inventario completo (`PcSystemInfo`) enviado por la app
+   - `GET /api/telemetry/{session_id}` — Obtiene la última telemetría de un equipo
 
 ---
 
